@@ -137,3 +137,20 @@ test "a whole number may be written with a point or an exponent" {
     let bad = r#"{"a":1e3,"b":1.5e-1,"c":-1e0,"d":1e20,"e":1e400,"f":1e-400,"g":3e9,"h":9.223372036854775808e18,"share":1e400,"yes":true}"#
     assert mistakes<Numbers>(bad) == "a: expected a number from 0 to 255\nb: expected a whole number\nc: expected a number from 0 to 4294967295\nd: expected a number that fits in 64 bits\ne: expected a number from -128 to 127\nf: expected a whole number\ng: expected a number from -2147483648 to 2147483647\nh: expected a number from -9223372036854775808 to 9223372036854775807\nshare: expected a number from 0 to 1"
 }
+
+test "a number that is too large for an f64 breaks only a limit on its side" {
+    assert mistakes<HalfOpen>(r#"{"up":1e400,"down":-1e400}"#) == "up: expected a number that fits in 64 bits\ndown: expected a number that fits in 64 bits"
+    assert mistakes<HalfOpen>(r#"{"up":-1e400,"down":1e400}"#) == "up: expected a number of at least 0\ndown: expected a number of at most 0"
+}
+
+test "not_null leaves null alone inside a list" {
+    let some = ruled.decode<NullsInside>(r#"{"a":[null,1]}"#)?
+    assert some.a is .Some(xs) && xs.len() == 2 && xs[0] is .None && xs[1] is .Some(_)
+    assert ruled.decode<NullsInside>("{}")?.a is .None
+    assert mistakes<NullsInside>(r#"{"a":null}"#) == "a: expected a list"
+}
+
+test "a least length on a list of lists of the type itself" {
+    assert ruled.decode<Nest>(r#"{"a":[[]]}"#)?.a.len() == 1
+    assert mistakes<Nest>(r#"{"a":[]}"#) == "a: expected at least 1 items, found 0"
+}

@@ -69,22 +69,22 @@ It needs no access to files, the network or anything else outside the program.
 
 ## The rules
 
-| Rule                     | Goes on              | Meaning                                                                    |
-| ------------------------ | -------------------- | -------------------------------------------------------------------------- |
-| `min`, `max`             | a number             | The least and the greatest value, as whole numbers                         |
-| `min_len`, `max_len`     | a text               | How many characters. An emoji can be several, as in JSON Schema            |
-| `min_items`, `max_items` | a list               | How many items                                                             |
-| `pattern`                | a text               | A regular expression that has to match somewhere in it. Needs an `example` |
-| `example`                | a number or a text   | A value that keeps the rules. Test data uses it, and the schema shows it   |
-| `rename`                 | a field or a variant | Its name in JSON                                                           |
-| `not_null`               | an `Option`          | The field may be missing, but not `null`                                   |
-| `open`                   | the struct           | Skip a key that no field has. Without it, such a key is a mistake          |
+| Rule                     | Goes on              | Meaning                                                                                       |
+| ------------------------ | -------------------- | --------------------------------------------------------------------------------------------- |
+| `min`, `max`             | a number             | The least and the greatest value, as whole numbers                                            |
+| `min_len`, `max_len`     | a text               | How many characters. An emoji can be several, as in JSON Schema. `min_len` goes up to 100,000 |
+| `min_items`, `max_items` | a list               | How many items. `min_items` goes up to 100,000                                                |
+| `pattern`                | a text               | A regular expression that has to match somewhere in it. Needs an `example`                    |
+| `example`                | a number or a text   | A value that keeps the rules. Test data uses it, and the schema shows it                      |
+| `rename`                 | a field or a variant | Its name in JSON                                                                              |
+| `not_null`               | an `Option`          | The field may be missing, but not `null`                                                      |
+| `open`                   | the struct           | Skip a key that no field has. Without it, such a key is a mistake                             |
 
 - **A rule on a list or an `Option` holds for what is inside.** `@ruled.Rules(max_items: 3, max_len: 20) tags: Vec<str>` limits both.
 - **A type with a rule of its own works too,** alone, in a `Vec` and in an `Option`. Its least and greatest number reach the schema. For any other rule, such as `self % 2 == 0`, give an `example`. The schema can't state that one.
 - **Rules that make no sense don't compile.** `min: 5` with `max: 4`, a `max: 256` on a `u8` and an `example` that breaks its own pattern each get a message that says so.
 - **A type can contain itself.** Its schema then uses `$defs` and `$ref`.
-- **A pattern means the same in the schema and here.** `\d` is `0` to `9` in both, though Blood's own `regex` also takes the digits of other scripts. What can't be made to agree is refused: `\b`, `\p{L}`, and everything after `(?` except `:`.
+- **A pattern means the same in the schema and here.** `\d` is `0` to `9` in both, though Blood's own `regex` also takes the digits of other scripts. What can't be made to agree is refused: `\b`, `\p{L}`, `\0`, `\x41`, `\u0041`, `\1`, `[^]`, `[\D]`, and everything after `(?` except `:`.
 - **For your own wording,** match on `ruled.Problem`. It has a variant for each kind of mistake, with the limit in it.
 - **For texts from an older program,** `ruled.decode_with` skips unknown keys with `skip_unknown: true`. `ruled.decode_node` reads one part of a larger message.
 
@@ -94,6 +94,7 @@ It needs no access to files, the network or anything else outside the program.
 - **A length rule in the type itself doesn't reach the schema.** Blood hands a derive an empty text for `type Name = str where self.len() >= 1` ([blood#7896](https://github.com/anomalyco/blood/issues/7896)). Reading still enforces it. Put `min_len: 1` on the field as well, or in its place.
 - **`@std.Json(..)` and `@std.JsonSchema(..)` on a field aren't seen.** A derive reads only its own attribute, so use `rename` here.
 - **Two mistakes show up only when test data is drawn,** and stop the test: an `example` that breaks a rule such as `self % 2 == 0`, and two types that each must hold the other, so that no value ends.
+- **Test data reaches a `max_len` or `max_items` of up to 100,000.** With a higher one, it stays near the least.
 - **It is slower than `std.Json`.** A text of 100 KB with 1,000 items took 0.81 ms. `std.Json` and checks written by hand took 0.38 ms. Both are medians of 9 runs on a busy Linux computer. The difference comes from reading the whole text into a tree first, which is what lets it go on after a mistake.
 - **`std.json.decode` gives one error only,** as its type allows. It then holds every mistake in its text. `ruled.decode` gives the list.
 

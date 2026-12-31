@@ -100,6 +100,67 @@ pub struct Notes {
 @derive(ruled.Rules)
 pub struct Tree { pub v: u8, @ruled.Rules(max_items: 300) pub kids: Vec<Tree> }
 
+@derive(ruled.Rules)
+pub struct Bush { pub v: u8, @ruled.Rules(max_items: 100) pub kids: Vec<Bush> }
+
+/// A tree whose list has a least length, so that taking one costs many at once.
+@derive(ruled.Rules)
+pub struct Hedge { pub v: u8, @ruled.Rules(min_items: 50, max_items: 300) pub kids: Option<Vec<Hedge>>, pub next: Option<Hedges> }
+
+@derive(ruled.Rules)
+pub struct Hedges { @ruled.Rules(min_items: 50) pub all: Vec<Hedge> }
+
+/// Two types that contain each other.
+@derive(ruled.Rules)
+pub struct Folder { @ruled.Rules(max_items: 300) pub shelves: Vec<Shelf>, @ruled.Rules(max_items: 300) pub more: Vec<Shelf> }
+
+@derive(ruled.Rules)
+pub struct Shelf { @ruled.Rules(max_items: 300) pub folders: Vec<Folder>, pub first: Option<Folder> }
+
+/// Two types that each must hold the other.
+@derive(ruled.Rules)
+pub struct Hen { @ruled.Rules(min_items: 1) pub eggs: Vec<Egg> }
+
+@derive(ruled.Rules)
+pub struct Egg { @ruled.Rules(min_items: 1) pub hens: Vec<Hen> }
+
+/// No hen ends, and this can do without one. A list of nothing but `null` keeps its rule too.
+@derive(ruled.Rules)
+pub struct Yard { pub hen: Option<Hen>, pub hens: Vec<Hen>, @ruled.Rules(min_items: 1) pub places: Vec<Option<Yard>> }
+
+/// Long enough that a few hundred of them take thousands of choices.
+@derive(ruled.Rules)
+pub struct Row { @ruled.Rules(min_len: 10) pub name: str, pub set: Option<u8> }
+
+@derive(ruled.Rules)
+pub struct Rows { @ruled.Rules(min_items: 300, max_items: 300) pub rows: Vec<Row> }
+
+@derive(ruled.Rules)
+pub struct Long { @ruled.Rules(min_len: 2000) pub body: str, pub p: Option<u8>, pub tags: Vec<u8> }
+
+@derive(ruled.Rules)
+pub struct Ends {
+    @ruled.Rules(min: -5, max: 100) pub small: i8,
+    @ruled.Rules(min: -100, max: 5) pub below: i64,
+    pub big: u64,
+    @ruled.Rules(min: 1, max: 1000) pub share: f64,
+    @ruled.Rules(min_len: 1, max_len: 2000) pub text: str,
+    @ruled.Rules(min_items: 2, max_items: 1000) pub list: Vec<bool>,
+}
+
+/// An `Option` inside a list that may not be `null` itself.
+@derive(ruled.Rules)
+pub struct NullsInside { @ruled.Rules(not_null) pub a: Option<Vec<Option<u8>>> }
+
+@derive(ruled.Rules)
+pub struct Nest { @ruled.Rules(min_items: 1) pub a: Vec<Vec<Nest>> }
+
+@derive(ruled.Rules, Copy)
+pub struct Plus { @ruled.Rules(example: "+18446744073709551615") pub a: u64 }
+
+@derive(ruled.Rules, Copy)
+pub struct HalfOpen { @ruled.Rules(min: 0) pub up: Option<f64>, @ruled.Rules(max: 0) pub down: Option<f64> }
+
 @derive(ruled.Rules, Copy)
 pub struct Extremes {
     @ruled.Rules(min: 9223372036854775807) pub high: f64,

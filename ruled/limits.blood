@@ -14,6 +14,13 @@ pub struct Limits {
     /// Draw nothing but the example.
     pub example_only: bool = false,
     pub pattern: Option<Pattern> = .None,
+    /// For drawing: how many choices the value may take beyond those that it must.
+    pub room: u64 = ROOM,
+    /// How many fields on the way here led back to their own type, and whether the last of them did.
+    pub rounds: u64 = 0,
+    pub again: bool = false,
+    /// For each list or `Option` that is still to come, how many choices the smallest value inside it takes.
+    pub sizes: Vec<u64> = [],
 }
 
 /// A regular expression, and the function that tries it: `matches(at, text)` tries the pattern number `at` of a type. Its

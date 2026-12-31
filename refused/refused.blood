@@ -116,6 +116,18 @@ struct NoNumber { @ruled.Rules(example: "nan") a: f64 }
 @derive(ruled.Rules)
 struct EmptyExample { @ruled.Rules(example: "") a: str }
 
+// a: an empty `pattern` says nothing
+@derive(ruled.Rules)
+struct EmptyPattern { @ruled.Rules(pattern: "", example: "a") a: str }
+
+// a: an empty `rename` says nothing
+@derive(ruled.Rules)
+struct EmptyRename { @ruled.Rules(rename: "") a: str }
+
+// A: an empty `rename` says nothing
+@derive(ruled.Rules)
+enum EmptyRenameOfVariant { @ruled.Rules(rename: "") A }
+
 // a: `min_len` and `min_items` go up to 100000
 @derive(ruled.Rules)
 struct TooLong { @ruled.Rules(min_len: 100001) a: str }

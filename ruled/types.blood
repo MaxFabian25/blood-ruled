@@ -46,12 +46,7 @@ impl Rules for i64 {
 impl Rules for u64 {
     fn read(node: std.json.DocNode, limits: Limits, mut r: Reader) -> Self fails { Stop } { whole_u64(node, limits, mut r)? }
     fn describe(limits: Limits, mut _d: Describer) -> std.json.Value { u64_shape(limits) }
-    fn draw_within(limits: Limits, mut tape: std.Tape) -> Self {
-        if limits.example_only { return std.num.parse_u64(limits.example) catch { std.Malformed { .. } | std.Overflow { .. } => give_up<u64>() } }
-        // The numbers above `i64` need a way of their own.
-        if limits.max is .None && tape.pick(8) == 7 { return std.u64.MAX - tape.pick(3) }
-        draw_whole(0, std.i64.MAX, limits, mut tape).to_u64()
-    }
+    fn draw_within(limits: Limits, mut tape: std.Tape) -> Self { draw_u64(limits, mut tape) }
 }
 
 impl Rules for f64 {

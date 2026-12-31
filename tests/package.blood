@@ -4,6 +4,8 @@ Package {
     src: "."
     caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     test_caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    // A test starts a second process, which has to end with a trap.
+    ffi: .Some { value: Ffi { symbols: ["alarm", "dup2", "fork", "pipe", "waitpid"] } }
     deps: [
         Dep { name: "ruled" }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

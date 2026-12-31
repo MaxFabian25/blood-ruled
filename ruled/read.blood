@@ -95,7 +95,9 @@ priv fn decimal(node: std.json.DocNode, limits: Limits, mut r: Reader) -> f64 fa
     if !node.is_number() { return wrong_kind<f64>(.Number, mut r)? }
     // Such as `1e400`, for which an `f64` has no room.
     let .Some(f) = node.as_f64() else {
-        if limits.min is .None && limits.max is .None { r.report(.TooLarge) } else { r.report(.Range { min: limits.min, max: limits.max }) }
+        // Only a limit on the side where the number lies says what is wrong with it.
+        let unlimited = if node.raw_bytes()[0] == '-' { limits.min is .None } else { limits.max is .None }
+        if unlimited { r.report(.TooLarge) } else { r.report(.Range { min: limits.min, max: limits.max }) }
         fail Stop {}
     }
     let low = if limits.min is .Some(m) { f >= m.to_f64() } else { true }

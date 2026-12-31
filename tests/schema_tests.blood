@@ -50,3 +50,5 @@ test "an example is written as JSON writes it" {
     assert p.get("half")?.get("examples")?.encode() == "[0.5]"
     assert p.get("most")?.get("examples")?.encode() == "[18446744073709551615]"
 }
+
+test "an example above i64 with a plus sign" { assert Plus.json_schema().get("properties")?.get("a")?.get("examples")?.encode() == "[18446744073709551615]" }

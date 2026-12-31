@@ -31,12 +31,139 @@ test "a list keeps its number of items when a rule refuses some of what is drawn
     assert e.evens.len() == 3 && mistakes<Edges>(std.json.encode(e)) == "none"
 }
 
-test "a tree that may be wide ends" {
+/// The most choices that one of 40 values took, each of which keeps its rules.
+priv fn most_choices<T: ruled.Rules + std.Draw + std.Json>() -> u64 {
+    let most: u64 = 0
     for seed in 0..40 {
         let t = std.tape.fresh(seed)
-        let tree = std.Draw.draw<Tree>(mut t)
-        assert t.at < 20000 && mistakes<Tree>(std.json.encode(tree)) == "none"
+        let x = std.Draw.draw<T>(mut t)
+        assert mistakes<T>(std.json.encode(x)) == "none"
+        most = std.num.max<u64>(most, t.at)
     }
+    most
+}
+
+test "a tree that may be wide ends" { assert most_choices<Tree>() < 20000 && most_choices<Bush>() < 20000 }
+test "a tree with a least length behind an Option ends" { assert most_choices<Hedge>() < 20000 }
+test "two types that contain each other end" { assert most_choices<Folder>() < 20000 && most_choices<Shelf>() < 20000 }
+
+test "a tree reaches both ends of its limit, and grows below its first level" {
+    let (none, full, deep) = (false, false, false)
+    for seed in 0..100 {
+        let t = std.tape.fresh(seed)
+        let tree = std.Draw.draw<Tree>(mut t)
+        if tree.kids.is_empty() { none = true }
+        if tree.kids.len() == 300 { full = true }
+        for kid in tree.kids { for one in kid.kids { if !one.kids.is_empty() { deep = true } } }
+    }
+    assert none && full && deep
+}
+
+priv fn characters(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+test "both ends of each limit come up often" {
+    let seen: Vec<u64> = Vec.filled(12, 0)
+    for seed in 0..400 {
+        let t = std.tape.fresh(seed)
+        let e = std.Draw.draw<Ends>(mut t)
+        let n = characters(e.text)
+        let ends = [
+            e.small == -5, e.small == 100, e.below == -100, e.below == 5, e.big == 0, e.big == std.u64.MAX, e.share == 1.0, e.share == 1000.0,
+            n == 1, n == 2000, e.list.len() == 2, e.list.len() == 1000,
+        ]
+        for i in 0..12 { if ends[i] { seen[i] += 1 } }
+    }
+    for n in seen { assert n >= 15 }
+}
+
+test "the last rows of a long list are drawn like the first" {
+    let (first, last) = (0u64, 0u64)
+    for seed in 0..20 {
+        let t = std.tape.fresh(seed)
+        let r = std.Draw.draw<Rows>(mut t)
+        assert r.rows.len() == 300
+        for i in 0..100 {
+            if r.rows[i].set is .Some(_) { first += 1 }
+            if r.rows[200 + i].set is .Some(_) { last += 1 }
+        }
+    }
+    // About half of 2000 each.
+    assert first > 850 && first < 1150 && last > 850 && last < 1150
+}
+
+test "the last values from one tape are drawn like the first" {
+    let (first, last) = (0u64, 0u64)
+    for seed in 0..20 {
+        let t = std.tape.fresh(seed)
+        for i in 0..900 {
+            let row = std.Draw.draw<Row>(mut t)
+            if row.set is .Some(_) { if i < 300 { first += 1 } else if i >= 600 { last += 1 } }
+        }
+    }
+    // About half of 6000 each.
+    assert first > 2750 && first < 3250 && last > 2750 && last < 3250
+}
+
+test "what stands after a long text is drawn too" {
+    let (some, tags) = (0u64, 0u64)
+    for seed in 0..100 {
+        let t = std.tape.fresh(seed)
+        let l = std.Draw.draw<Long>(mut t)
+        if l.p is .Some(_) { some += 1 }
+        if !l.tags.is_empty() { tags += 1 }
+    }
+    assert some > 25 && some < 75 && tags > 25
+}
+
+test "a type for which no value ends says so" {
+    provide { std.r#test.TrapChild } {
+        std.r#test.expect_trap_msg("no_value_of_this_type_ends", { => let t = std.tape.fresh(1); let _ = std.Draw.draw<Hen>(mut t) })
+        std.r#test.expect_trap_msg("no_value_of_this_type_ends", { => let t = std.tape.zeros(); let _ = std.Draw.draw<Egg>(mut t) })
+    }
+}
+
+test "a value does without a part that never ends" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let y = std.Draw.draw<Yard>(mut t)
+    assert y.hen is .None && y.hens.is_empty() && y.places.len() >= 1 && mistakes<Yard>(std.json.encode(y)) == "none"
+}
+
+test "a tape of zeros gives the simplest value" {
+    let t = std.tape.zeros()
+    assert std.json.encode(std.Draw.draw<Tree>(mut t)) == r#"{"v":0,"kids":[]}"#
+    assert std.json.encode(std.Draw.draw<Folder>(mut t)) == r#"{"shelves":[],"more":[]}"#
+    assert std.json.encode(std.Draw.draw<Ends>(mut t)) == r#"{"small":0,"below":0,"big":0,"share":1.0,"text":"a","list":[false,false]}"#
+}
+
+/// Makes the first value that `fails` as small as Blood can, and gives it as JSON.
+priv fn smallest<T: ruled.Rules + std.Draw + std.Json>(fails_on: T -> bool) -> str {
+    let seed: u64 = 0
+    let first = loop {
+        let t = std.tape.fresh(seed)
+        let x = std.Draw.draw<T>(mut t)
+        if fails_on(x) { break t }
+        seed += 1
+        assert seed < 5000
+    }
+    let c = std.tape.ShrinkCursor.new(first, 20000)
+    while c.next_candidate() is .Some(offered) {
+        let t = std.Tape.replaying(offered.draws)
+        let x = std.Draw.draw<T>(mut t)
+        if fails_on(x) { let _ = c.record_tape(t) } else { c.record_reject() }
+    }
+    let t = std.Tape.replaying(c.best().draws)
+    std.json.encode(std.Draw.draw<T>(mut t))
+}
+
+test "shrinking goes to the simplest value" {
+    assert smallest<Row>({ r => characters(r.name) >= 12 && r.set is .Some(_) }) == r#"{"name":"aaaaaaaaaaaa","set":0}"#
+    assert smallest<Bush>({ b => b.kids.len() >= 3 }) == r#"{"v":0,"kids":[{"v":0,"kids":[]},{"v":0,"kids":[]},{"v":0,"kids":[]}]}"#
+    assert smallest<Ends>({ e => e.small == 100 && e.below == -100 }) == r#"{"small":100,"below":-100,"big":0,"share":1.0,"text":"a","list":[false,false]}"#
+    assert smallest<Ends>({ e => e.below <= -7 && e.list.len() >= 5 }) == r#"{"small":0,"below":-7,"big":0,"share":1.0,"text":"a","list":[false,false,false,false,false]}"#
 }
 
 test "numbers at both ends of i64" (seed: u64, mut t: std.Tape) { let _ = seed; let e = std.Draw.draw<Extremes>(mut t); assert mistakes<Extremes>(std.json.encode(e)) == "none" }

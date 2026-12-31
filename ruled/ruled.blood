@@ -208,7 +208,7 @@ pub fn decode_node<T: Rules>(node: std.json.DocNode, options: Options) -> T fail
         ruled.internal.describe_one, ruled.internal.document, ruled.internal.draw_any, ruled.internal.draw_one,
         ruled.internal.drawn, ruled.internal.empty, ruled.internal.enter, ruled.internal.enter_item,
         ruled.internal.enter_key, ruled.internal.field, ruled.internal.finished, ruled.internal.from_wire,
-        ruled.internal.got, ruled.internal.is_none, ruled.internal.is_some, ruled.internal.keep, ruled.internal.keys,
+        ruled.internal.got, ruled.internal.growing, ruled.internal.is_none, ruled.internal.is_some, ruled.internal.keep, ruled.internal.keys,
         ruled.internal.leave, ruled.internal.limits, ruled.internal.matchers, ruled.internal.matches,
         ruled.internal.matching, ruled.internal.need, ruled.internal.nothing, ruled.internal.option,
         ruled.internal.pick, ruled.internal.plain, ruled.internal.prop, ruled.internal.put, ruled.internal.put_end,
