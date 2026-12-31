@@ -85,3 +85,61 @@ struct InMap { a: Map<str, Low> }
 // a: `min_len`, `max_len` and `pattern` are about a text
 @derive(ruled.Rules)
 struct PatternOnNumber { @ruled.Rules(pattern: "a", example: "a") a: u8 }
+
+// a: `not_null` can't be about an `Option` in an `Option`
+@derive(ruled.Rules)
+struct NullInside { @ruled.Rules(not_null) a: Option<Option<u8>> }
+
+// a: with `min_items: 1`, each value holds another one
+@derive(ruled.Rules)
+struct NoEnd { @ruled.Rules(min_items: 1) a: Vec<NoEnd> }
+
+// `min_len` belongs on a field
+@derive(ruled.Rules)
+@ruled.Rules(min_len: 3)
+struct OnStruct { a: str }
+
+// `open` can't stand on an enum
+@derive(ruled.Rules)
+@ruled.Rules(open)
+enum OnEnum { A }
+
+// A: `min` can't stand on a variant
+@derive(ruled.Rules)
+enum OnVariant { @ruled.Rules(min: 3) A }
+
+// a: `example: "nan"` is no number
+@derive(ruled.Rules)
+struct NoNumber { @ruled.Rules(example: "nan") a: f64 }
+
+// a: an empty `example` says nothing
+@derive(ruled.Rules)
+struct EmptyExample { @ruled.Rules(example: "") a: str }
+
+// a: `min_len` and `min_items` go up to 100000
+@derive(ruled.Rules)
+struct TooLong { @ruled.Rules(min_len: 100001) a: str }
+
+// a: `\b` isn't supported in a pattern
+@derive(ruled.Rules)
+struct WordEdge { @ruled.Rules(pattern: "\\bab", example: "ab") a: str }
+
+// a: after `(?` only `:` is supported in a pattern
+@derive(ruled.Rules)
+struct Flag { @ruled.Rules(pattern: "(?i)ab", example: "ab") a: str }
+
+// a: a `[]` with nothing in it isn't supported in a pattern
+@derive(ruled.Rules)
+struct EmptySet { @ruled.Rules(pattern: "[]a]", example: "a") a: str }
+
+// a: a set such as `\d` can't end a range in `[ ]`
+@derive(ruled.Rules)
+struct SetRange { @ruled.Rules(pattern: "[a-\\d]", example: "a") a: str }
+
+// a: a `*` in the pattern has nothing before it to repeat
+@derive(ruled.Rules)
+struct Twice { @ruled.Rules(pattern: "a**", example: "a") a: str }
+
+// a: a `{` that isn't a number of times, as in `{2,5}`, needs a `\` before it
+@derive(ruled.Rules)
+struct Brace { @ruled.Rules(pattern: "a{x}", example: "a{x}") a: str }

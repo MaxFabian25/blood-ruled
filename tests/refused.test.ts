@@ -52,7 +52,7 @@ test("the derive refuses rules that make no sense, and says why", async () => {
     ...fs
       .readFileSync(path.join(dir, "refused/refused.blood"), "utf8")
       .matchAll(
-        /^\/\/ (.+)\n@derive\(ruled\.Rules\)\n(?:struct|enum) (\w+)/gmu,
+        /^\/\/ (.+)\n@derive\(ruled\.Rules\)\n(?:@ruled.*\n)?(?:struct|enum) (\w+)/gmu,
       ),
   ].map(([, reason, name]) => ({ name: String(name), reason: String(reason) }));
   expect(cases.length).toBeGreaterThan(15);

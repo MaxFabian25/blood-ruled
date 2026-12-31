@@ -39,3 +39,14 @@ test "whole types of numbers" {
     assert s.contains(r#""share":{"type":"number","minimum":0,"maximum":1}"#)
     assert Empty.json_schema().encode() == r#"{"type":"object","properties":{},"additionalProperties":false}"#
 }
+
+test "the words on a field come in place of those on its type" {
+    assert Notes.json_schema().get("properties")?.encode() == r#"{"kind":{"type":"string","enum":["A","B"],"description":"The field's words."},"plain":{"type":"string","enum":["A","B"],"description":"With a comment of its own."}}"#
+}
+
+test "an example is written as JSON writes it" {
+    let p = Extremes.json_schema().get("properties")?
+    assert p.get("plus")?.get("examples")?.encode() == "[7]"
+    assert p.get("half")?.get("examples")?.encode() == "[0.5]"
+    assert p.get("most")?.get("examples")?.encode() == "[18446744073709551615]"
+}

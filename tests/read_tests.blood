@@ -57,7 +57,7 @@ test "numbers at the edges of their types" {
     let n = ruled.decode<Numbers>(edge)?
     assert n.a == 255 && n.d == std.u64.MAX && n.h == std.i64.MIN && n.share == 0.25 && n.yes
     let over = r#"{"a":256,"b":-1,"c":4294967296,"d":18446744073709551616,"e":-129,"f":1.5,"g":1e99,"h":9223372036854775808,"share":1.01,"yes":0}"#
-    assert mistakes<Numbers>(over) == "a: expected a number from 0 to 255\nb: expected a number from 0 to 65535\nc: expected a number from 0 to 4294967295\nd: expected a number of at least 0\ne: expected a number from -128 to 127\nf: expected a whole number\ng: expected a number from -2147483648 to 2147483647\nh: expected a number from -9223372036854775808 to 9223372036854775807\nshare: expected a number from 0 to 1\nyes: expected true or false"
+    assert mistakes<Numbers>(over) == "a: expected a number from 0 to 255\nb: expected a number from 0 to 65535\nc: expected a number from 0 to 4294967295\nd: expected a number that fits in 64 bits\ne: expected a number from -128 to 127\nf: expected a whole number\ng: expected a number from -2147483648 to 2147483647\nh: expected a number from -9223372036854775808 to 9223372036854775807\nshare: expected a number from 0 to 1\nyes: expected true or false"
 }
 
 test "5.0 is a whole number, as in JSON Schema" {
@@ -122,4 +122,18 @@ test "the edges of u64 and of a rule with < and >" {
     assert mistakes<Edges>(r#"{"big":18446744073709551615,"below":9,"evens":[2,2,2]}"#) == "none"
     assert mistakes<Edges>(r#"{"big":4,"below":10,"evens":[2,2,2]}"#) == "big: expected a number of at least 5\nbelow: expected a number from 3 to 9"
     assert mistakes<Edges>(r#"{"big":5,"below":2,"evens":[2,2,2]}"#) == "below: expected a number from 3 to 9"
+}
+
+test "patterns mean what they mean in JSON Schema" {
+    let yes = [r#"{"digit":"7","word":"_"}"#, r#"{"space":"\u00a0","any":"ø"}"#, r#"{"space":"\ufeff","any":"😀"}"#, r#"{"set":"-c9","marks":"&"}"#, r#"{"marks":"[","group":"ab.a/"}"#]
+    for text in yes { assert mistakes<Patterns>(text) == "none" }
+    let no = [r#"{"digit":"٣"}"#, r#"{"digit":"7\n"}"#, r#"{"word":"ø"}"#, r#"{"space":"\u0085"}"#, r#"{"any":"\r"}"#, r#"{"any":"\u2028"}"#, r#"{"set":"d1"}"#, r#"{"marks":"&&"}"#, r#"{"group":"ab/"}"#]
+    for text in no { assert mistakes<Patterns>(text).contains("expected text that matches") }
+}
+
+test "a whole number may be written with a point or an exponent" {
+    let n = ruled.decode<Numbers>(r#"{"a":1e2,"b":6.50e1,"c":30000e-4,"d":1.8446744073709551615e19,"e":-0.0,"f":-1.0,"g":0e99999999999999999999,"h":-9223372036854775808.0,"share":0.5,"yes":true}"#)?
+    assert n.a == 100 && n.b == 65 && n.c == 3 && n.d == std.u64.MAX && n.e == 0 && n.f == -1 && n.g == 0 && n.h == std.i64.MIN
+    let bad = r#"{"a":1e3,"b":1.5e-1,"c":-1e0,"d":1e20,"e":1e400,"f":1e-400,"g":3e9,"h":9.223372036854775808e18,"share":1e400,"yes":true}"#
+    assert mistakes<Numbers>(bad) == "a: expected a number from 0 to 255\nb: expected a whole number\nc: expected a number from 0 to 4294967295\nd: expected a number that fits in 64 bits\ne: expected a number from -128 to 127\nf: expected a whole number\ng: expected a number from -2147483648 to 2147483647\nh: expected a number from -9223372036854775808 to 9223372036854775807\nshare: expected a number from 0 to 1"
 }

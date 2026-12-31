@@ -5,11 +5,12 @@ namespace ruled
 /// field sets no upper limit, or one that would make each test slow.
 priv fn amount(min: Option<u64>, max: Option<u64>, usual: u64, mut tape: std.Tape) -> u64 {
     let low = min ?? 0
-    let high = max ?? low + usual
+    // The derive allows no `min` near the end of `u64`.
+    let near = if max is .Some(high) { std.num.min<u64>(high, low + usual) } else { low + usual }
     match tape.pick(4) {
         0 => low,
-        1 => if high - low <= 300 { high } else { low + usual },
-        _ => tape.uint_span(low, std.num.min<u64>(high, low + usual)),
+        1 => if max is .Some(high) && high - low <= 300 { high } else { near },
+        _ => tape.uint_span(low, near),
     }
 }
 
@@ -23,8 +24,8 @@ priv fn draw_whole(lo: i64, hi: i64, limits: Limits, mut tape: std.Tape) -> i64 
 
 priv fn draw_decimal(limits: Limits, mut tape: std.Tape) -> f64 {
     if limits.example_only { return std.num.parse_f64(limits.example) catch { std.Malformed { .. } => give_up<f64>() } }
-    let low = limits.min ?? (limits.max ?? 1000) - 1000
-    let high = limits.max ?? low + 1000
+    let low = limits.min ?? std.num.max<i64>(limits.max ?? 1000, std.i64.MIN + 1000) - 1000
+    let high = limits.max ?? std.num.min<i64>(low, std.i64.MAX - 1000) + 1000
     let whole = tape.int_span(low, high)
     if whole < high { whole.to_f64() + tape.pick(4).to_f64() / 4.0 } else { whole.to_f64() }
 }
@@ -39,10 +40,18 @@ priv fn draw_text(limits: Limits, mut tape: std.Tape) -> str {
     s
 }
 
-/// How deep a drawn value goes before lists and options stay empty, as in `std.Draw`.
-priv fn is_deep(tape: std.Tape) -> bool { tape.depth >= std.draw.MAX_DEPTH }
+/// How many choices a value takes before it only gets what it must have. A list that may hold 100 items, each with such a
+/// list of its own, would otherwise never end.
+const ENOUGH: u64 = 2000
+
+/// Whether lists and options stay as empty as they may, because the value is deep, as in `std.Draw`, or large.
+priv fn is_deep(tape: std.Tape) -> bool { tape.depth >= std.draw.MAX_DEPTH || tape.at >= ENOUGH }
+
+/// Ends the program. A type whose every value holds another one of itself has no value, so nothing can be drawn.
+priv fn no_value_of_this_type_ends() { assert false }
 
 priv fn draw_list<T: Rules>(limits: Limits, mut tape: std.Tape) -> Vec<T> {
+    if tape.depth > 200 { no_value_of_this_type_ends() }
     let n = if is_deep(tape) { limits.min_items ?? 0 } else { amount(limits.min_items, limits.max_items, 3, mut tape) }
     let inner = of_items(limits)
     let xs: Vec<T> = []
@@ -69,10 +78,13 @@ pub fn ruled.internal.drawn<T>(move x: T, mut tape: std.Tape) -> T {
     x
 }
 
+/// Ends the program. The derive can't ask a rule such as `self % 2 == 0`, so an `example` that breaks it shows up here.
+priv fn the_example_breaks_the_rule_of_its_type() -> Limits from {} { give_up<Limits>() }
+
 /// The limits for the draw number `n` of one field. A rule that the derive couldn't read may refuse what is drawn. After
 /// 50 of those this gives the example alone.
 pub fn ruled.internal.attempt(limits: Limits, n: u64) -> Limits {
     if n < 50 { return limits.clone() }
-    if n > 50 || limits.example.is_empty() { return give_up<Limits>() }
+    if n > 50 || limits.example.is_empty() { return the_example_breaks_the_rule_of_its_type() }
     Limits { example_only: true, ..limits.clone() }
 }

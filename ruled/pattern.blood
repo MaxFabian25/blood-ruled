@@ -1,0 +1,157 @@
+/// Patterns, read as JSON Schema reads them: as a regular expression of JavaScript with its `u` flag. Blood's `regex` takes
+/// `\d`, `\w`, `\s` and `.` for more or other characters, so a pattern is translated before `regex` gets it. What means
+/// something else there and has no translation here is refused, because the schema and the reading would then disagree.
+namespace ruled
+
+priv struct NotEcma { why: str }
+
+/// The white space of JavaScript's `\s`, for the inside of `[ ]`.
+priv fn push_spaces(mut out: str) {
+    for c in [9u32, 10, 11, 12, 13, 32, 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff] { out.push_scalar(c) }
+    out.push_scalar(0x2000)
+    out.push("-")
+    out.push_scalar(0x200a)
+}
+
+priv fn is_syntax(c: u32) -> bool {
+    match c { '^' | '$' | '\\' | '.' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|' | '/' => true, _ => false }
+}
+
+priv fn control(c: u32) -> Option<u32> {
+    match c { 'n' => .Some(10), 'r' => .Some(13), 't' => .Some(9), 'v' => .Some(11), 'f' => .Some(12), _ => .None }
+}
+
+priv fn as_text(c: u32) -> str {
+    let s = ""
+    s.push_scalar(c)
+    s
+}
+
+priv fn push_literal(c: u32, mut out: str) {
+    if is_syntax(c) && c != '/' || c == '-' || c == '&' || c == '~' { out.push("\\") }
+    out.push_scalar(c)
+}
+
+priv fn unknown_escape(c: u32) -> NotEcma {
+    NotEcma { why: "`\\${as_text(c)}` isn't supported in a pattern: these are, `\\d \\D \\w \\W \\s \\S \\n \\r \\t \\v \\f` and a `\\` before a character with a meaning" }
+}
+
+/// One character of a `[ ]`, or `None` for a set such as `\d`, which is then in `out`.
+priv fn class_atom(p: Vec<u32>, mut at: u64, mut out: str) -> Option<u32> fails { NotEcma } {
+    let c = p[at]
+    at += 1
+    if c != '\\' { return .Some(c) }
+    if at == p.len() { fail NotEcma { why: "the pattern ends in the middle" } }
+    let e = p[at]
+    at += 1
+    if control(e) is .Some(x) { return .Some(x) }
+    if is_syntax(e) || e == '-' { return .Some(e) }
+    match e {
+        'd' => out.push("0-9"),
+        'w' => out.push("A-Za-z0-9_"),
+        's' => push_spaces(mut out),
+        'D' | 'W' | 'S' => fail NotEcma { why: "`\\${as_text(e)}` isn't supported in `[ ]`" },
+        _ => fail unknown_escape(e),
+    }
+    .None
+}
+
+/// Copies a `[ ]` whose `[` stands before `at`.
+priv fn class(p: Vec<u32>, mut at: u64, mut out: str) fails { NotEcma } {
+    out.push("[")
+    if at < p.len() && p[at] == '^' { out.push("^"); at += 1 }
+    if at < p.len() && p[at] == ']' { fail NotEcma { why: "a `[]` with nothing in it isn't supported in a pattern" } }
+    while at < p.len() && p[at] != ']' {
+        let first = class_atom(p, mut at, mut out)?
+        let is_range = at + 1 < p.len() && p[at] == '-' && p[at + 1] != ']'
+        let .Some(low) = first else {
+            if is_range { fail NotEcma { why: "a set such as `\\d` can't begin a range in `[ ]`" } }
+            continue
+        }
+        push_literal(low, mut out)
+        if !is_range { continue }
+        at += 1
+        let unused = ""
+        let .Some(high) = class_atom(p, mut at, mut unused)? else { fail NotEcma { why: "a set such as `\\d` can't end a range in `[ ]`" } }
+        out.push("-")
+        push_literal(high, mut out)
+    }
+    if at == p.len() { fail NotEcma { why: "a `[` has no `]`" } }
+    at += 1
+    out.push("]")
+}
+
+/// Copies `{2}`, `{2,}` or `{2,5}`, whose `{` stands before `at`.
+priv fn times(p: Vec<u32>, mut at: u64, mut out: str) fails { NotEcma } {
+    let bad = NotEcma { why: "a `{` that isn't a number of times, as in `{2,5}`, needs a `\\` before it" }
+    out.push("{")
+    let digits: u64 = 0
+    let commas: u64 = 0
+    while at < p.len() && p[at] != '}' {
+        if p[at] == ',' && digits > 0 && commas == 0 { commas += 1 } else if p[at] >= '0' && p[at] <= '9' { digits += 1 } else { fail bad }
+        out.push_scalar(p[at])
+        at += 1
+    }
+    if at == p.len() || digits == 0 { fail bad }
+    at += 1
+    out.push("}")
+}
+
+/// The same pattern for Blood's `regex`.
+priv fn for_regex(pattern: str) -> str fails { NotEcma } {
+    let p: Vec<u32> = []
+    for c in pattern.chars() { let x: u32 = c; p.push(x) }
+    let out = ""
+    let at: u64 = 0
+    // Whether a `*` may follow. In JavaScript it can't stand after another one, nor after `^`, `|` or `(`.
+    let can_repeat = false
+    while at < p.len() {
+        let c = p[at]
+        at += 1
+        match c {
+            '*' | '+' | '?' | '{' => {
+                if !can_repeat { fail NotEcma { why: "a `${as_text(c)}` in the pattern has nothing before it to repeat" } }
+                if c == '{' { times(p, mut at, mut out)? } else { out.push_scalar(c) }
+                if at < p.len() && p[at] == '?' { out.push("?"); at += 1 }
+                can_repeat = false
+            },
+            '^' | '$' | '|' => { out.push_scalar(c); can_repeat = false },
+            '(' => {
+                out.push("(")
+                if at < p.len() && p[at] == '?' {
+                    if at + 1 == p.len() || p[at + 1] != ':' { fail NotEcma { why: "after `(?` only `:` is supported in a pattern" } }
+                    out.push("?:")
+                    at += 2
+                }
+                can_repeat = false
+            },
+            ')' => { out.push(")"); can_repeat = true },
+            '[' => { class(p, mut at, mut out)?; can_repeat = true },
+            ']' | '}' => fail NotEcma { why: "a `${as_text(c)}` by itself needs a `\\` before it" },
+            '.' => {
+                out.push("[^\n\r")
+                out.push_scalar(0x2028)
+                out.push_scalar(0x2029)
+                out.push("]")
+                can_repeat = true
+            },
+            '\\' => {
+                if at == p.len() { fail NotEcma { why: "the pattern ends in the middle" } }
+                let e = p[at]
+                at += 1
+                can_repeat = true
+                match e {
+                    'd' => out.push("[0-9]"),
+                    'D' => out.push("[^0-9]"),
+                    'w' => out.push("[A-Za-z0-9_]"),
+                    'W' => out.push("[^A-Za-z0-9_]"),
+                    's' => { out.push("["); push_spaces(mut out); out.push("]") },
+                    'S' => { out.push("[^"); push_spaces(mut out); out.push("]") },
+                    _ => if control(e) is .Some(x) { out.push_scalar(x) } else if is_syntax(e) { push_literal(e, mut out) } else { fail unknown_escape(e) },
+                }
+            },
+            _ => { push_literal(c, mut out); can_repeat = true },
+        }
+    }
+    out
+}

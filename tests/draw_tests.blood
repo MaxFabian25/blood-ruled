@@ -30,3 +30,13 @@ test "a list keeps its number of items when a rule refuses some of what is drawn
     let e = std.Draw.draw<Edges>(mut t)
     assert e.evens.len() == 3 && mistakes<Edges>(std.json.encode(e)) == "none"
 }
+
+test "a tree that may be wide ends" {
+    for seed in 0..40 {
+        let t = std.tape.fresh(seed)
+        let tree = std.Draw.draw<Tree>(mut t)
+        assert t.at < 20000 && mistakes<Tree>(std.json.encode(tree)) == "none"
+    }
+}
+
+test "numbers at both ends of i64" (seed: u64, mut t: std.Tape) { let _ = seed; let e = std.Draw.draw<Extremes>(mut t); assert mistakes<Extremes>(std.json.encode(e)) == "none" }

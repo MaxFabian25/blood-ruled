@@ -11,6 +11,7 @@ Verify changes with `bun run verify`. The first run downloads the pinned compile
 | `ruled/ruled.blood`                                                             | Everything that a user calls or matches on, and the trait with its derive                                                     |
 | `ruled/derive.blood`                                                            | The code that runs while compiling. It refuses rules that make no sense and writes the impls                                  |
 | `ruled/types.blood`                                                             | The impls for numbers, texts, lists and the other built-in types                                                              |
+| `ruled/pattern.blood`                                                           | The translation of a pattern from JSON Schema's regular expressions to Blood's                                                |
 | `ruled/convert.blood`                                                           | The way between a type with a rule and its plain type                                                                         |
 | `ruled/read.blood`, `write.blood`, `schema.blood`, `draw.blood`, `limits.blood` | What the generated code calls. It is public only because generated code stands in the user's package                          |
 | `tests/`                                                                        | What a user sees. `shapes.blood` holds the types                                                                              |

@@ -73,3 +73,39 @@ pub struct Edges {
     pub below: Below,
     @ruled.Rules(min_items: 3, max_items: 3, example: "2") pub evens: Vec<Even>,
 }
+
+/// Patterns that Blood's `regex` alone would take in another way than JSON Schema.
+@derive(ruled.Rules)
+pub struct Patterns {
+    @ruled.Rules(pattern: "^\\d$$", example: "1") pub digit: Option<str>,
+    @ruled.Rules(pattern: "^\\w$$", example: "a") pub word: Option<str>,
+    @ruled.Rules(pattern: "^\\s$$", example: " ") pub space: Option<str>,
+    @ruled.Rules(pattern: "^.$$", example: "a") pub any: Option<str>,
+    @ruled.Rules(pattern: "^[\\d_a-c-]{2,3}$$", example: "1-") pub set: Option<str>,
+    @ruled.Rules(pattern: "^[a&&b[]$$", example: "[") pub marks: Option<str>,
+    @ruled.Rules(pattern: "^(?:a|b\\.)+?\\/$$", example: "ab./") pub group: Option<str>,
+}
+
+/// With a comment of its own.
+@derive(ruled.Rules, Copy)
+pub enum Noted { A, B }
+
+@derive(ruled.Rules, Copy)
+pub struct Notes {
+    /// The field's words.
+    pub kind: Noted,
+    pub plain: Noted,
+}
+
+@derive(ruled.Rules)
+pub struct Tree { pub v: u8, @ruled.Rules(max_items: 300) pub kids: Vec<Tree> }
+
+@derive(ruled.Rules, Copy)
+pub struct Extremes {
+    @ruled.Rules(min: 9223372036854775807) pub high: f64,
+    @ruled.Rules(max: -9223372036854775808) pub low: f64,
+    @ruled.Rules(example: "+07") pub plus: u8,
+    @ruled.Rules(example: ".5") pub half: f64,
+    @ruled.Rules(example: "18446744073709551615") pub most: Most,
+}
+pub type Most = u64 where self >= 18446744073709551615

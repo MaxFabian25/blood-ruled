@@ -75,7 +75,7 @@ priv fn has_rule(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
     }
 }
 
-priv struct Facts { leaf: Leaf, lists: u64, optional: bool, unreadable: str, own: Bounds }
+priv struct Facts { leaf: Leaf, lists: u64, options: u64 = 0, optional: bool, of_itself: bool = false, is_u64: bool = false, unreadable: str, own: Bounds }
 
 priv fn facts(s: std.meta.Schema, f: std.meta.Field) -> Facts {
     let out = Facts { leaf: .Other, lists: 0, optional: false, unreadable: "", own: Bounds {} }
@@ -84,7 +84,7 @@ priv fn facts(s: std.meta.Schema, f: std.meta.Field) -> Facts {
     loop {
         match inside(s, ty) {
             .List { item } => { out.lists += 1; ty = item },
-            .Maybe { item } => { if first { out.optional = true }; ty = item },
+            .Maybe { item } => { if first { out.optional = true }; out.options += 1; ty = item },
             .Nothing => break,
         }
         first = false
@@ -94,6 +94,8 @@ priv fn facts(s: std.meta.Schema, f: std.meta.Field) -> Facts {
         if bounds(r.rule) is .Some(b) && leaf_of(s, ty) is .Whole { .. } { out.own = b } else { out.unreadable = r.name.clone() }
     }
     out.leaf = leaf_of(s, ty)
+    if std.meta.ty_node(s, ty) is .Scalar { kind: .U64 } { out.is_u64 = true }
+    if std.meta.ty_node(s, ty) is .Named { def, .. } { out.of_itself = out.options == 0 && std.meta.def_info(s, def).path == std.meta.def_info(s, s.target).path }
     out
 }
 
@@ -117,7 +119,20 @@ priv fn leaf_of(s: std.meta.Schema, ty: std.meta.Ty) -> Leaf {
 }
 
 /// The rules of one field, once they are known to make sense together.
-priv struct Given { has: u64, nums: Vec<i64>, not_null: bool, example: str, pattern: str }
+priv struct Given { has: u64, nums: Vec<i64>, not_null: bool, example: str, pattern: str, reading: str = "" }
+
+/// A list or text with a longer least length would take a test too long to draw.
+const LONGEST: i64 = 100_000
+
+priv fn above_i64(digits: str) -> bool {
+    let n = std.num.parse_u64(digits) catch { std.Malformed { .. } | std.Overflow { .. } => return false }
+    n > 9223372036854775807
+}
+
+/// Refuses each rule on this place except `allowed`.
+priv fn only(attrs: Vec<std.meta.AttrArg>, place: str, allowed: str, reason: str) fails { std.meta.Refused } {
+    for a in attrs { if a.key != allowed { fail no(place, "`${a.key}` $reason") } }
+}
 
 const NUMBERS: [str; 6] = ["min", "max", "min_len", "max_len", "min_items", "max_items"]
 
@@ -128,13 +143,17 @@ priv fn given(s: std.meta.Schema, f: std.meta.Field) -> Given fails { std.meta.R
         if std.meta.has_attr(f.attrs, NUMBERS[i])? { out.has |= 1 << i }
         out.nums.push(std.meta.attr_int(f.attrs, NUMBERS[i], 0)?)
     }
-    if std.meta.attr_bool(f.attrs, "open")? { fail no(f.name, "`open` belongs on the struct") }
+    if std.meta.has_attr(f.attrs, "open")? { fail no(f.name, "`open` belongs on the struct") }
     if !(f.default is .Required) { fail no(f.name, "a field with a default isn't supported yet: use an `Option` and fill it in afterwards") }
     let about_text = out.has & 12 != 0 || !out.pattern.is_empty()
     if out.has & 3 != 0 && !(k.leaf is .Whole { .. } || k.leaf is .Decimal) { fail no(f.name, "`min` and `max` are about a number: a text has `min_len` and `max_len`, a list `min_items` and `max_items`") }
     if about_text && !(k.leaf is .Text) { fail no(f.name, "`min_len`, `max_len` and `pattern` are about a text: a number has `min` and `max`, a list `min_items` and `max_items`") }
     if out.has & 48 != 0 && k.lists == 0 { fail no(f.name, "`min_items` and `max_items` are about a list") }
     if out.not_null && !k.optional { fail no(f.name, "`not_null` is about an `Option`") }
+    if out.not_null && k.options > 1 { fail no(f.name, "`not_null` can't be about an `Option` in an `Option`, because the inner one is written as `null`") }
+    if std.meta.has_attr(f.attrs, "example")? && out.example.is_empty() { fail no(f.name, "an empty `example` says nothing") }
+    if out.nums[2] > LONGEST || out.nums[4] > LONGEST { fail no(f.name, "`min_len` and `min_items` go up to $LONGEST") }
+    if out.has & 16 != 0 && out.nums[4] > 0 && k.of_itself { fail no(f.name, "with `min_items: ${out.nums[4]}`, each value holds another one, so none could end") }
     if !out.example.is_empty() && k.leaf is .Other { fail no(f.name, "`example` is about a text or a number") }
     for i in [0u64, 2, 4] {
         if out.has >> i & 3 == 3 && out.nums[i] > out.nums[i + 1] { fail no(f.name, "`${NUMBERS[i]}: ${out.nums[i]}` is more than `${NUMBERS[i + 1]}: ${out.nums[i + 1]}`, so no value would fit") }
@@ -149,16 +168,27 @@ priv fn given(s: std.meta.Schema, f: std.meta.Field) -> Given fails { std.meta.R
         if k.own.has & 2 != 0 { out.has |= 2; out.nums[1] = most }
         if least > most { fail no(f.name, "its rules and those of its type leave no number") }
         if !out.example.is_empty() {
-            let n = std.num.parse_i64(out.example) catch { _ => fail no(f.name, "`example: \"${out.example}\"` is no whole number") }
-            if n < least || n > most { fail no(f.name, "`example: \"${out.example}\"` breaks the rules beside it") }
+            if above_i64(out.example) && k.is_u64 {
+                if out.has & 2 != 0 { fail no(f.name, "`example: \"${out.example}\"` breaks the rules beside it") }
+            } else {
+                let n = std.num.parse_i64(out.example) catch { _ => fail no(f.name, "`example: \"${out.example}\"` is no whole number that fits") }
+                if n < least || n > most { fail no(f.name, "`example: \"${out.example}\"` breaks the rules beside it") }
+                // As JSON writes it, without a `+` or a zero in front.
+                out.example = "$n"
+            }
         }
     }
     if k.leaf is .Decimal && !out.example.is_empty() {
         let n = std.num.parse_f64(out.example) catch { _ => fail no(f.name, "`example: \"${out.example}\"` is no number") }
         if (out.has & 1 != 0 && n < out.nums[0].to_f64()) || (out.has & 2 != 0 && n > out.nums[1].to_f64()) { fail no(f.name, "`example: \"${out.example}\"` breaks the rules beside it") }
+        // `std.json` writes `null` for what is no number.
+        let json = std.json.encode<f64>(n)
+        if json == "null" { fail no(f.name, "`example: \"${out.example}\"` is no number") }
+        out.example = json
     }
     if !out.pattern.is_empty() {
-        let m = regex.Matcher.compile(out.pattern, regex.CompileOptions {}) catch { _ => fail no(f.name, "`${out.pattern}` is no regular expression that Blood's `regex` knows") }
+        out.reading = for_regex(out.pattern) catch { NotEcma { why } => fail no(f.name, why) }
+        let m = regex.Matcher.compile(out.reading, regex.CompileOptions {}) catch { _ => fail no(f.name, "`${out.pattern}` is no regular expression that Blood's `regex` knows") }
         if out.example.is_empty() { fail no(f.name, "a `pattern` needs an `example: \"..\"` beside it, because no test data can be drawn from a pattern") }
         if !m.is_match_bytes_at(out.example, 0) { fail no(f.name, "`example: \"${out.example}\"` doesn't match the pattern") }
     }
@@ -326,6 +356,7 @@ priv fn wire_name(attrs: Vec<std.meta.AttrArg>, name: str, mut used: Vec<str>) -
 priv struct Bodies { read: std.meta.Expr, describe: std.meta.Expr, draw: std.meta.Expr, write: std.meta.Expr }
 
 priv fn of_struct(mut b: std.meta.Builder, s: std.meta.Schema, mut patterns: Vec<str>, info: std.meta.DefInfo, fields: Vec<std.meta.Field>) -> Bodies fails { std.meta.Refused } {
+    only(std.meta.def_attrs(s, s.target), "", "open", "belongs on a field: a struct takes `open` only")?
     let open = std.meta.bool_lit(mut b, std.meta.attr_bool(std.meta.def_attrs(s, s.target), "open")?)
     let (p0, p1, p2) = (std.meta.param(mut b, 0), std.meta.param(mut b, 1), std.meta.param(mut b, 2))
     let used: Vec<str> = []
@@ -344,7 +375,7 @@ priv fn of_struct(mut b: std.meta.Builder, s: std.meta.Schema, mut patterns: Vec
         let key = std.meta.str_lit(mut b, wire_name(f.attrs, f.name, mut used)?)
         known.push(key)
         let at = patterns.len()
-        if !g.pattern.is_empty() { patterns.push(g.pattern.clone()) }
+        if !g.pattern.is_empty() { patterns.push(g.reading.clone()) }
         let (l1, l2, l3) = (limits_of(mut b, g, at), limits_of(mut b, g, at), limits_of(mut b, g, at))
         // The field's type, and the same without rules, which is what gets read, described, drawn and written.
         let ty = f.ty
@@ -411,6 +442,7 @@ priv fn of_struct(mut b: std.meta.Builder, s: std.meta.Schema, mut patterns: Vec
 }
 
 priv fn of_enum(mut b: std.meta.Builder, s: std.meta.Schema, info: std.meta.DefInfo, variants: Vec<std.meta.Variant>) -> Bodies fails { std.meta.Refused } {
+    only(std.meta.def_attrs(s, s.target), "", "", "can't stand on an enum: a variant takes `rename`")?
     if variants.is_empty() { fail no("", "an enum without variants has no value") }
     let (p0, p1, p2) = (std.meta.param(mut b, 0), std.meta.param(mut b, 1), std.meta.param(mut b, 2))
     let used: Vec<str> = []
@@ -420,6 +452,7 @@ priv fn of_enum(mut b: std.meta.Builder, s: std.meta.Schema, info: std.meta.DefI
     for i in 0..variants.len() {
         let v = variants[i]
         if v.fields.len() > 0 { fail no(v.name, "a variant with fields isn't supported yet") }
+        only(v.attrs, v.name, "rename", "can't stand on a variant, which takes `rename` only")?
         let name = std.meta.str_lit(mut b, wire_name(v.attrs, v.name, mut used)?)
         names.push(name)
         let unit = std.meta.enum_unit(mut b, s.target, v.name)

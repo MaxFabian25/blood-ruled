@@ -60,6 +60,8 @@ pub enum Problem {
     NotWhole,
     /// The number is outside these limits.
     Range { min: Option<i64>, max: Option<i64> },
+    /// The number needs more than 64 bits, and the field sets no `max` that would say so.
+    TooLarge,
     /// The text has too few or too many characters.
     Length { min: Option<u64>, max: Option<u64>, found: u64 },
     /// The list has too few or too many items.
@@ -150,8 +152,9 @@ pub fn Issue.message(i: Issue) -> str {
             (.Some(a), .Some(b)) => "expected a number from $a to $b",
             (.Some(a), .None) => "expected a number of at least $a",
             (.None, .Some(b)) => "expected a number of at most $b",
-            (.None, .None) => "expected a number that fits in 64 bits",
+            (.None, .None) => "expected another number",
         },
+        .TooLarge => "expected a number that fits in 64 bits",
         .Length { min, max, found } => "${between(min, max, "characters")}, found $found",
         .Items { min, max, found } => "${between(min, max, "items")}, found $found",
         .Pattern { pattern } => "expected text that matches $pattern",

@@ -6,42 +6,98 @@ priv fn wrong_kind<T>(expected: Kind, mut r: Reader) -> T fails { Stop } {
     fail Stop {}
 }
 
-/// A whole number from `lo` to `hi`, or closer where `limits` say so. `5.0` is whole, as in JSON Schema.
+/// The size of a number in JSON, exactly. `5.0` and `1e3` are whole, as in JSON Schema.
+@derive(Copy)
+priv enum Written { Whole { minus: bool, size: u64 }, Broken, Huge }
+
+priv fn written(raw: [u8]) -> Written {
+    let minus = raw.len > 0 && raw[0] == '-'
+    let digits = ""
+    // How many places the point stands to the right of the last digit.
+    let shift: i64 = 0
+    let after_point = false
+    let at: u64 = if minus { 1 } else { 0 }
+    while at < raw.len && raw[at] != 'e' && raw[at] != 'E' {
+        if raw[at] == '.' { after_point = true } else {
+            if !digits.is_empty() || raw[at] != '0' { digits.push_byte(raw[at] & 127) }
+            if after_point { shift -= 1 }
+        }
+        at += 1
+    }
+    if digits.is_empty() { return .Whole { minus, size: 0 } }
+    if at < raw.len {
+        at += 1
+        let down = at < raw.len && raw[at] == '-'
+        if at < raw.len && (raw[at] == '-' || raw[at] == '+') { at += 1 }
+        let e: i64 = 0
+        // No text is as long as this, so a larger exponent changes nothing.
+        while at < raw.len { if e < 1_000_000_000_000 { e = e * 10 + (raw[at] - '0').to_i64() }; at += 1 }
+        shift += if down { -e } else { e }
+    }
+    let end = digits.len()
+    while end > 1 && digits.byte(end - 1) == '0' { end -= 1; shift += 1 }
+    if shift < 0 { return .Broken }
+    if end.to_i64() + shift > 20 { return .Huge }
+    let whole = digits[0..end].clone()
+    for _ in 0..shift { whole.push("0") }
+    .Whole { minus, size: std.num.parse_u64(whole) catch { std.Malformed { .. } | std.Overflow { .. } => return .Huge } }
+}
+
+/// `None` when the type `i64` has no room for it.
+priv fn signed(minus: bool, size: u64) -> Option<i64> {
+    if minus {
+        if size > 9223372036854775808 { return .None }
+        return .Some(if size == 9223372036854775808 { std.i64.MIN } else { -size.to_i64() })
+    }
+    if size > 9223372036854775807 { .None } else { .Some(size.to_i64()) }
+}
+
+/// Reports a number that has decimals, and that it is outside the limits when it is that too.
+priv fn broken(node: std.json.DocNode, low: i64, high: Option<i64>, mut r: Reader) {
+    r.report(.NotWhole)
+    let f = node.as_f64() ?? 0.0
+    if f < low.to_f64() || (high is .Some(h) && f > h.to_f64()) { r.report(.Range { min: .Some(low), max: high }) }
+}
+
+/// A whole number from `lo` to `hi`, or closer where `limits` say so.
 priv fn whole(node: std.json.DocNode, lo: i64, hi: i64, limits: Limits, mut r: Reader) -> i64 fails { Stop } {
     let low = std.num.max<i64>(lo, limits.min ?? lo)
     let high = std.num.min<i64>(hi, limits.max ?? hi)
-    if node.as_i64() is .Some(x) {
-        if x >= low && x <= high { return x }
-        r.report(.Range { min: .Some(low), max: .Some(high) })
-        fail Stop {}
+    if !node.is_number() { return wrong_kind<i64>(.Number, mut r)? }
+    let read: Option<i64> = if node.as_i64() is .Some(x) { .Some(x) } else {
+        match written(node.raw_bytes()) {
+            .Whole { minus, size } => signed(minus, size),
+            .Huge => .None,
+            .Broken => { broken(node, low, .Some(high), mut r); fail Stop {} },
+        }
     }
-    let .Some(f) = node.as_f64() else { return wrong_kind<i64>(.Number, mut r)? }
-    let is_whole = f.floor() == f
-    if !is_whole { r.report(.NotWhole) }
-    // Beyond 2^53 a float skips whole numbers, so such a value could be read as its neighbour.
-    let inside = f >= low.to_f64() && f <= high.to_f64()
-    if is_whole && inside && f.abs() <= 9007199254740992.0 { return f.to_i64() }
-    if is_whole || !inside { r.report(.Range { min: .Some(low), max: .Some(high) }) }
+    if read is .Some(x) && x >= low && x <= high { return x }
+    r.report(.Range { min: .Some(low), max: .Some(high) })
     fail Stop {}
 }
 
 priv fn whole_u64(node: std.json.DocNode, limits: Limits, mut r: Reader) -> u64 fails { Stop } {
-    if node.as_u64() is .Some(x) {
-        let low = if limits.min is .Some(m) { m <= 0 || x >= m.to_u64() } else { true }
-        let high = if limits.max is .Some(m) { m >= 0 && x <= m.to_u64() } else { true }
-        if low && high { return x }
-        r.report(.Range { min: .Some(std.num.max<i64>(limits.min ?? 0, 0)), max: limits.max })
-        fail Stop {}
+    let low = std.num.max<i64>(limits.min ?? 0, 0)
+    if !node.is_number() { return wrong_kind<u64>(.Number, mut r)? }
+    let read: Option<u64> = if node.as_u64() is .Some(x) { .Some(x) } else {
+        match written(node.raw_bytes()) {
+            .Whole { minus, size } => if minus && size > 0 { .None } else { .Some(size) },
+            .Huge => .None,
+            .Broken => { broken(node, low, limits.max, mut r); fail Stop {} },
+        }
     }
-    let .Some(f) = node.as_f64() else { return wrong_kind<u64>(.Number, mut r)? }
-    if f >= 0.0 && f <= 9007199254740992.0 { return whole(node, 0, std.i64.MAX, limits, mut r)?.to_u64() }
-    if f.floor() != f { r.report(.NotWhole) }
-    r.report(.Range { min: .Some(std.num.max<i64>(limits.min ?? 0, 0)), max: limits.max })
+    if read is .Some(x) && x >= low.to_u64() && !(limits.max is .Some(m) && (m < 0 || x > m.to_u64())) { return x }
+    if read is .None && limits.max is .None && node.raw_bytes()[0] != '-' { r.report(.TooLarge) } else { r.report(.Range { min: .Some(low), max: limits.max }) }
     fail Stop {}
 }
 
 priv fn decimal(node: std.json.DocNode, limits: Limits, mut r: Reader) -> f64 fails { Stop } {
-    let .Some(f) = node.as_f64() else { return wrong_kind<f64>(.Number, mut r)? }
+    if !node.is_number() { return wrong_kind<f64>(.Number, mut r)? }
+    // Such as `1e400`, for which an `f64` has no room.
+    let .Some(f) = node.as_f64() else {
+        if limits.min is .None && limits.max is .None { r.report(.TooLarge) } else { r.report(.Range { min: limits.min, max: limits.max }) }
+        fail Stop {}
+    }
     let low = if limits.min is .Some(m) { f >= m.to_f64() } else { true }
     let high = if limits.max is .Some(m) { f <= m.to_f64() } else { true }
     if low && high { return f }
