@@ -45,6 +45,7 @@ priv fn most_choices<T: ruled.Rules + std.Draw + std.Json>() -> u64 {
 
 test "a tree that may be wide ends" { assert most_choices<Tree>() < 20000 && most_choices<Bush>() < 20000 }
 test "a tree with a least length behind an Option ends" { assert most_choices<Hedge>() < 20000 }
+test "lists inside lists stay small" { assert most_choices<Shop>() < 8000 }
 test "two types that contain each other end" { assert most_choices<Folder>() < 20000 && most_choices<Shelf>() < 20000 }
 
 test "a tree reaches both ends of its limit, and grows below its first level" {

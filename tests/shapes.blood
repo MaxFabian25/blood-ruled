@@ -179,3 +179,15 @@ pub type Most = u64 where self >= 18446744073709551615
 
 @derive(ruled.Rules, Copy)
 pub struct Wide { pub u: u64, pub i: i64 }
+
+@derive(ruled.Rules)
+pub struct Shop { @ruled.Rules(max_items: 100) pub orders: Vec<Order> }
+
+@derive(ruled.Rules)
+pub struct Order { @ruled.Rules(max_items: 100) pub lines: Vec<Line> }
+
+@derive(ruled.Rules)
+pub struct Line { @ruled.Rules(max_items: 100) pub tags: Vec<Tag> }
+
+@derive(ruled.Rules)
+pub struct Tag { @ruled.Rules(max_items: 100) pub words: Vec<u8> }

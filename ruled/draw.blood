@@ -14,7 +14,8 @@ namespace ruled
 /// How many choices a value may take beyond those that it must.
 const ROOM: u64 = 1000
 
-/// What an item gets at least where the type itself ends the value, so that its own limits still come up in a long list.
+/// What an item gets at least where the type itself ends the value, so that its own limits still come up in a long list. It is
+/// never more than a tenth of what the list has, or lists inside lists would multiply.
 const ITEM_ROOM: u64 = 10
 
 /// The size of a type for which no value ends, because each holds another one of itself.
@@ -128,7 +129,7 @@ priv fn draw_list<T: Rules>(limits: Limits, mut tape: std.Tape) -> Vec<T> {
     let xs: Vec<T> = Vec.with_capacity<T>(n)
     if n == 0 { return xs }
     let left = limits.room.saturating_sub((n - low).saturating_mul(size))
-    let inner = inside_of(of_items(limits), if limits.again { left / n } else { std.num.max<u64>(left / n, ITEM_ROOM) })
+    let inner = inside_of(of_items(limits), if limits.again { left / n } else { std.num.max<u64>(left / n, std.num.min<u64>(ITEM_ROOM, limits.room / 10)) })
     for _ in 0..n {
         let start = tape.at
         xs.push(T.draw_within(inner, mut tape))
