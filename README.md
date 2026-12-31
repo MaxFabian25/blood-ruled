@@ -106,7 +106,8 @@ We read these and didn't run them. They looked like this on 31 December 2026.
 - [hyper-blood](https://github.com/tunnckoCoreHQ/hyper-blood) also has rules on fields, all mistakes with their places, a description and test data. They belong to its web framework. Take it when you want the framework.
 - [blood-schema](https://github.com/abaciarda/blood-schema) and [validate](https://github.com/sv1ffff/validate) build the rules while the program runs, beside the type. Take one when the rules aren't known before.
 - [sera](https://github.com/m-srk/sera) reads and writes five formats, without rules so far.
-- [jsonschema-blood](https://github.com/Hebilicious/jsonschema-blood) goes the other way: it checks a value against a schema that you were given.
+- `jsonschema` from Blood's own team checks a value against a finished schema. It was merged on 31 December and isn't in a release yet. It doesn't make the schema from your type.
+- [jsonschema-blood](https://github.com/Hebilicious/jsonschema-blood) does the same as a package of its own.
 
 ## Licence
 
