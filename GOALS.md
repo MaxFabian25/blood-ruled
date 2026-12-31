@@ -1,9 +1,15 @@
-# Goal
+# Goals and design principles
 
-When two ways are both allowed, take the one that brings the goal closer.
+## Goals
 
-**This becomes the package that Blood programs use for the rules of their data:** a rule is written once, and reading, error messages, JSON Schema and test data all follow it.
+**blood-ruled becomes the leading open source project for its function:** keeping the rules of a field in one place, for Blood programs. Reading, error messages, JSON Schema and test data all follow a rule that is written once.
 
-- **Next step:** real programs run on it, first the maintainer's own.
-- **How to read it:** count the programs whose `package.blood` names it.
-- **When Blood's standard library does a part of this itself,** use that part and drop ours.
+A wrong result is repaired first, such as a value that is read although it breaks its rule. After that, the higher goal goes first.
+
+1. **Somebody else can use it.** Proof: a project outside this account names `ruled` in its `package.blood`.
+2. **Real programs run on it.** Proof: the programs that name `ruled`.
+
+## Design principles
+
+1. **It keeps the rules of a field and does nothing else.** We give up features that would make it an engine.
+2. **It uses what Blood's own team ships.** When the standard library does a part of this, ours goes. We give up control of that part.
