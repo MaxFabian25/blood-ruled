@@ -94,7 +94,7 @@ It needs no access to files, the network or anything else outside the program.
 - **A length rule in the type itself doesn't reach the schema.** Blood hands a derive an empty text for `type Name = str where self.len() >= 1` ([blood#7896](https://github.com/anomalyco/blood/issues/7896)). Reading still enforces it. Put `min_len: 1` on the field as well, or in its place.
 - **`@std.Json(..)` and `@std.JsonSchema(..)` on a field aren't seen.** A derive reads only its own attribute, so use `rename` here.
 - **Two mistakes show up only when test data is drawn,** and stop the test: an `example` that breaks a rule such as `self % 2 == 0`, and two types that each must hold the other, so that no value ends.
-- **It is slower than `std.Json`.** A text of 100 KB with 1,000 items took 0.86 ms. `std.Json` and checks written by hand took 0.38 ms. Both are medians of 9 runs on a busy Linux computer. The difference comes from reading the whole text into a tree first, which is what lets it go on after a mistake.
+- **It is slower than `std.Json`.** A text of 100 KB with 1,000 items took 0.81 ms. `std.Json` and checks written by hand took 0.38 ms. Both are medians of 9 runs on a busy Linux computer. The difference comes from reading the whole text into a tree first, which is what lets it go on after a mistake.
 - **`std.json.decode` gives one error only,** as its type allows. It then holds every mistake in its text. `ruled.decode` gives the list.
 
 ## Other packages
