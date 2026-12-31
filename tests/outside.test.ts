@@ -117,7 +117,9 @@ test("a project of its own builds with the package, and says what the README say
   for (const [, input = "", output] of shown)
     expect(await task(input)).toBe(String(output));
 
-  const schema = Schema.decodeSync(JsonSchema)(await task());
+  const schema = Schema.decodeSync(JsonSchema, { onExcessProperty: "error" })(
+    await task(),
+  );
   expect(schema["required"]).toEqual(["title", "remind"]);
   expect(schema["properties"]).toMatchObject({
     title: {
