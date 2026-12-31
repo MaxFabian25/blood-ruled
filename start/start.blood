@@ -1,0 +1,34 @@
+/// Reads a task from JSON, or says everything that is wrong with it.
+namespace start
+
+type Hour = u8 where self <= 23
+
+/// A thing to do.
+@derive(ruled.Rules)
+struct Task {
+    /// What has to be done.
+    @ruled.Rules(min_len: 1, max_len: 80)
+    title: str,
+    /// Hours at which to be reminded.
+    @ruled.Rules(max_items: 3)
+    remind: Vec<Hour>,
+    @ruled.Rules(min: 1, max: 5)
+    priority: Option<u8>,
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() == 0 {
+            std.sys.Stdio.write_out("${Task.json_schema().encode()}\n")?
+            return
+        }
+        let said = try {
+            let task = ruled.decode<Task>(args[0])?
+            "ok: ${task.title}"
+        } catch {
+            ruled.Invalid { issues, more } => ruled.Invalid { issues, more }.format()
+        }
+        std.sys.Stdio.write_out("$said\n")?
+    }
+}

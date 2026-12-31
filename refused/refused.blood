@@ -1,0 +1,87 @@
+/// Rules that make no sense. `tests/refused.test.ts` compiles this folder and compares what the derive says with the line
+/// above it. This folder is a project of its own, so that the other tests still compile.
+namespace refused
+
+type Even = u32 where self % 2 == 0
+type Name = str where self.len() >= 1
+type Low = u16 where self <= 9
+
+// a: `min: 5` is more than `max: 4`, so no value would fit
+@derive(ruled.Rules)
+struct Crossed { @ruled.Rules(min: 5, max: 4) a: u8 }
+
+// a: the type can't hold `max: 256`
+@derive(ruled.Rules)
+struct TooWide { @ruled.Rules(max: 256) a: u8 }
+
+// a: its rules and those of its type leave no number
+@derive(ruled.Rules)
+struct Apart { @ruled.Rules(min: 10) a: Low }
+
+// a: `min` and `max` are about a number
+@derive(ruled.Rules)
+struct NumberOnText { @ruled.Rules(min: 1) a: str }
+
+// a: `min_len`, `max_len` and `pattern` are about a text
+@derive(ruled.Rules)
+struct TextOnNumber { @ruled.Rules(max_len: 1) a: Vec<u8> }
+
+// a: `min_items` and `max_items` are about a list
+@derive(ruled.Rules)
+struct ItemsOnText { @ruled.Rules(max_items: 1) a: str }
+
+// a: `not_null` is about an `Option`
+@derive(ruled.Rules)
+struct NotOptional { @ruled.Rules(not_null) a: str }
+
+// a: `open` belongs on the struct
+@derive(ruled.Rules)
+struct OpenField { @ruled.Rules(open) a: str }
+
+// a: a `pattern` needs an `example: ".."` beside it
+@derive(ruled.Rules)
+struct NoExample { @ruled.Rules(pattern: "a") a: str }
+
+// a: `example: "b"` doesn't match the pattern
+@derive(ruled.Rules)
+struct WrongExample { @ruled.Rules(pattern: "a", example: "b") a: str }
+
+// a: `(` is no regular expression
+@derive(ruled.Rules)
+struct NoPattern { @ruled.Rules(pattern: "(", example: "b") a: str }
+
+// a: `example: "9"` breaks the rules beside it
+@derive(ruled.Rules)
+struct FarExample { @ruled.Rules(max: 8, example: "9") a: u8 }
+
+// a: `example: "abc"` breaks the rules beside it
+@derive(ruled.Rules)
+struct LongExample { @ruled.Rules(max_len: 2, example: "abc") a: str }
+
+// a: the rule of `Even` is more than a least and a greatest whole number
+@derive(ruled.Rules)
+struct Unread { a: Vec<Even> }
+
+// a: the rule of `Name` is more than a least and a greatest whole number
+@derive(ruled.Rules)
+struct UnreadText { a: Name }
+
+// b: another one is called `a` in JSON too
+@derive(ruled.Rules)
+struct SameName { a: u8, @ruled.Rules(rename: "a") b: u8 }
+
+// a: a field with a default isn't supported yet
+@derive(ruled.Rules)
+struct Default { a: u8 = 1 }
+
+// B: a variant with fields isn't supported yet
+@derive(ruled.Rules)
+enum Full { A, B(u8) }
+
+// a: a type with a rule can stand alone, in a `Vec` or in an `Option`
+@derive(ruled.Rules)
+struct InMap { a: Map<str, Low> }
+
+// a: `min_len`, `max_len` and `pattern` are about a text
+@derive(ruled.Rules)
+struct PatternOnNumber { @ruled.Rules(pattern: "a", example: "a") a: u8 }

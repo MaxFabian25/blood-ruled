@@ -1,0 +1,23 @@
+{
+  "name": "blood-ruled",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.5.0",
+  "scripts": {
+    "prepare": "effect-tsgo patch --typescript --oxlint",
+    "blood": "bun scripts/blood.ts",
+    "test": "bun run blood test && bun test",
+    "check": "bun scripts/caps.ts && bun run blood check && bun run blood lint --dead && effect-tsgo oxlint --type-aware --type-check",
+    "format": "bun fmt",
+    "format:check": "bun fmt --check",
+    "verify": "bun run blood pkg fetch && bun run check && bun run format:check && bun run test"
+  },
+  "dependencies": {
+    "effect": "4.2.2"
+  },
+  "devDependencies": {
+    "@types/bun": "1.5.0",
+    "effect-config": "github:MaxFabian25/effect-config#15452e463dbe3fbb9879872690a41d78095f417e"
+  }
+}

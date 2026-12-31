@@ -1,0 +1,2 @@
+/// Not part of the workspace: none of this compiles, on purpose.
+Package { name: "refused", src: ".", caps: [], deps: [Dep { name: "ruled" }] }
