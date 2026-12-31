@@ -95,7 +95,7 @@ priv fn facts(s: std.meta.Schema, f: std.meta.Field) -> Facts {
     }
     out.leaf = leaf_of(s, ty)
     if std.meta.ty_node(s, ty) is .Scalar { kind: .U64 } { out.is_u64 = true }
-    if std.meta.ty_node(s, ty) is .Named { def, .. } { out.of_itself = out.options == 0 && std.meta.def_info(s, def).path == std.meta.def_info(s, s.target).path }
+    if std.meta.ty_node(s, ty) is .Named { def, .. } { out.of_itself = out.options == 0 && out.lists == 1 && std.meta.def_info(s, def).path == std.meta.def_info(s, s.target).path }
     out
 }
 
@@ -150,7 +150,7 @@ priv fn given(s: std.meta.Schema, f: std.meta.Field) -> Given fails { std.meta.R
     if about_text && !(k.leaf is .Text) { fail no(f.name, "`min_len`, `max_len` and `pattern` are about a text: a number has `min` and `max`, a list `min_items` and `max_items`") }
     if out.has & 48 != 0 && k.lists == 0 { fail no(f.name, "`min_items` and `max_items` are about a list") }
     if out.not_null && !k.optional { fail no(f.name, "`not_null` is about an `Option`") }
-    if out.not_null && k.options > 1 { fail no(f.name, "`not_null` can't be about an `Option` in an `Option`, because the inner one is written as `null`") }
+    if out.not_null && inside(s, f.ty) is .Maybe { item } && inside(s, item) is .Maybe { .. } { fail no(f.name, "`not_null` can't be about an `Option` in an `Option`, because the inner one is written as `null`") }
     if std.meta.has_attr(f.attrs, "example")? && out.example.is_empty() { fail no(f.name, "an empty `example` says nothing") }
     if out.nums[2] > LONGEST || out.nums[4] > LONGEST { fail no(f.name, "`min_len` and `min_items` go up to $LONGEST") }
     if out.has & 16 != 0 && out.nums[4] > 0 && k.of_itself { fail no(f.name, "with `min_items: ${out.nums[4]}`, each value holds another one, so none could end") }
@@ -170,6 +170,8 @@ priv fn given(s: std.meta.Schema, f: std.meta.Field) -> Given fails { std.meta.R
         if !out.example.is_empty() {
             if above_i64(out.example) && k.is_u64 {
                 if out.has & 2 != 0 { fail no(f.name, "`example: \"${out.example}\"` breaks the rules beside it") }
+                let n = std.num.parse_u64(out.example) catch { _ => fail no(f.name, "`example: \"${out.example}\"` is no whole number that fits") }
+                out.example = "$n"
             } else {
                 let n = std.num.parse_i64(out.example) catch { _ => fail no(f.name, "`example: \"${out.example}\"` is no whole number that fits") }
                 if n < least || n > most { fail no(f.name, "`example: \"${out.example}\"` breaks the rules beside it") }
