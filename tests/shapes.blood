@@ -176,3 +176,6 @@ pub struct Extremes {
     @ruled.Rules(example: "18446744073709551615") pub most: Most,
 }
 pub type Most = u64 where self >= 18446744073709551615
+
+@derive(ruled.Rules, Copy)
+pub struct Wide { pub u: u64, pub i: i64 }

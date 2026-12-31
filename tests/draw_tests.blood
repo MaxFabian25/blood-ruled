@@ -80,6 +80,17 @@ test "both ends of each limit come up often" {
     for n in seen { assert n >= 15 }
 }
 
+test "numbers from every part of a wide range come up" {
+    let (of_u, of_i): (Vec<u64>, Vec<u64>) = (Vec.filled(8, 0), Vec.filled(8, 0))
+    for seed in 0..1000 {
+        let t = std.tape.fresh(seed)
+        let w = std.Draw.draw<Wide>(mut t)
+        if w.u != std.u64.MAX { of_u[w.u >> 61] += 1 }
+        if w.i != std.i64.MAX && w.i != std.i64.MIN { of_i[w.i.to_u64().wrapping_add(1 << 63) >> 61] += 1 }
+    }
+    for i in 0..8 { assert of_u[i] >= 5 && of_i[i] >= 5 }
+}
+
 test "the last rows of a long list are drawn like the first" {
     let (first, last) = (0u64, 0u64)
     for seed in 0..20 {
@@ -179,6 +190,7 @@ test "shrinking goes to the simplest value" {
     assert smallest<Row>({ r => characters(r.name) >= 12 && r.set is .Some(_) }) == r#"{"name":"aaaaaaaaaaaa","set":0}"#
     assert smallest<Bush>({ b => b.kids.len() >= 3 }) == r#"{"v":0,"kids":[{"v":0,"kids":[]},{"v":0,"kids":[]},{"v":0,"kids":[]}]}"#
     assert smallest<Ends>({ e => e.small == 100 && e.below == -100 }) == r#"{"small":100,"below":-100,"big":0,"share":1.0,"text":"a","list":[false,false]}"#
+    assert smallest<Wide>({ w => w.u >= 13000000000000000000 }) == r#"{"u":13000000000000000000,"i":0}"#
     assert smallest<Ends>({ e => e.below <= -7 && e.list.len() >= 5 }) == r#"{"small":0,"below":-7,"big":0,"share":1.0,"text":"a","list":[false,false,false,false,false]}"#
 }
 

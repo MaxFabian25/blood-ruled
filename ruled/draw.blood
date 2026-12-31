@@ -52,14 +52,17 @@ priv fn amount(min: Option<u64>, max: Option<u64>, usual: u64, size: u64, limits
 }
 
 /// How far a number stands from the simplest one, up to `span`: about one time in eight at the far end, one in eight at the
-/// place `other`, and else anywhere. It is one choice in parts too. Where `u64` has no room for them, they take the place of
-/// the numbers next to the far end.
+/// place `other`, and else anywhere. It is one choice in parts too. `u64` has no room for them beside a very wide span. There
+/// a second choice says whether a number in the last third gives way to one of the two.
 priv fn distance(span: u64, other: u64, mut tape: std.Tape) -> u64 {
     let part = span / 6 + 1
-    let wide = span <= std.u64.MAX / 2
-    let plain = if wide { span } else { span - 2 * part }
-    let choice = tape.uint_span(0, plain + 2 * part)
-    if choice <= plain { choice } else if choice <= plain + part { span } else { other }
+    if span <= std.u64.MAX / 2 {
+        let choice = tape.uint_span(0, span + 2 * part)
+        return if choice <= span { choice } else if choice <= span + part { span } else { other }
+    }
+    let choice = tape.uint_span(0, span)
+    let edge = tape.pick(8)
+    if choice <= span - 2 * part || edge < 2 { choice } else if edge < 5 { span } else { other }
 }
 
 /// A whole number. The simplest is the one next to 0, and those on both sides of 0 take turns, as in `std.Tape.int_span`.
