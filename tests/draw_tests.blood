@@ -108,6 +108,22 @@ test "the last values from one tape are drawn like the first" {
     assert first > 2750 && first < 3250 && last > 2750 && last < 3250
 }
 
+test "an item of a long list still reaches the ends of its own limits" {
+    let (none, full, empty, most) = (0u64, 0u64, 0u64, 0u64)
+    for seed in 0..20 {
+        let t = std.tape.fresh(seed)
+        for row in std.Draw.draw<Stock>(mut t).goods {
+            let n = characters(row.name)
+            if n == 0 { empty += 1 }
+            if n == 30 { most += 1 }
+            if row.tags.is_empty() { none += 1 }
+            if row.tags.len() == 6 { full += 1 }
+        }
+    }
+    // About 19,000 items.
+    assert none > 1000 && full > 1000 && empty > 400 && most > 400
+}
+
 test "what stands after a long text is drawn too" {
     let (some, tags) = (0u64, 0u64)
     for seed in 0..100 {

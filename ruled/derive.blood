@@ -119,26 +119,29 @@ priv fn leaf_of(s: std.meta.Schema, ty: std.meta.Ty) -> Leaf {
 }
 
 /// How many choices the smallest value of this type takes, or [[ENDLESS]]. `min_items` is about the first list, and `path`
-/// holds the structs around it: one that has to hold itself never ends.
-priv fn size_of(s: std.meta.Schema, ty: std.meta.Ty, min_items: u64, min_len: u64, mut path: Vec<u64>) -> u64 fails { std.meta.Refused } {
+/// holds the structs around it: one that has to hold itself never ends. `known` holds the structs that do end.
+priv fn size_of(s: std.meta.Schema, ty: std.meta.Ty, min_items: u64, min_len: u64, mut path: Vec<u64>, mut known: Vec<(u64, u64)>) -> u64 fails { std.meta.Refused } {
     match inside(s, ty) {
-        .List { item } => return if min_items == 0 { 1 } else { size_of(s, item, 0, min_len, mut path)?.saturating_mul(min_items).saturating_add(1) },
+        .List { item } => return if min_items == 0 { 1 } else { size_of(s, item, 0, min_len, mut path, mut known)?.saturating_mul(min_items).saturating_add(1) },
         .Maybe { .. } => return 1,
         .Nothing => {},
     }
-    if own_rule(s, ty) is .Some((_, r)) { return size_of(s, r.base, min_items, min_len, mut path)? }
+    if own_rule(s, ty) is .Some((_, r)) { return size_of(s, r.base, min_items, min_len, mut path, mut known)? }
     if leaf_of(s, ty) is .Text { return min_len + 1 }
     let .Named { def, .. } = std.meta.ty_node(s, ty) else { return 1 }
     let .Struct { fields, .. } = std.meta.def_info(s, def).shape else { return 1 }
     if path.contains(def.id) { return ENDLESS }
+    for (id, size) in known { if id == def.id { return size } }
     path.push(def.id)
     let sum: u64 = 0
     for f in fields {
-        sum = sum.saturating_add(size_of(s, f.ty, least(f.attrs, "min_items")?, least(f.attrs, "min_len")?, mut path)?)
+        sum = sum.saturating_add(size_of(s, f.ty, least(f.attrs, "min_items")?, least(f.attrs, "min_len")?, mut path, mut known)?)
         if sum == ENDLESS { break }
     }
     path.truncate(path.len() - 1)
-    std.num.max<u64>(sum, 1)
+    let size = std.num.max<u64>(sum, 1)
+    if size != ENDLESS { known.push((def.id, size)) }
+    size
 }
 
 priv fn least(attrs: Vec<std.meta.AttrArg>, key: str) -> u64 fails { std.meta.Refused } { std.num.max<i64>(std.meta.attr_int(attrs, key, 0)?, 0).to_u64() }
@@ -146,6 +149,7 @@ priv fn least(attrs: Vec<std.meta.AttrArg>, key: str) -> u64 fails { std.meta.Re
 /// The size of what is inside each list and `Option` of a field, from the outside in.
 priv fn sizes_of(mut b: std.meta.Builder, s: std.meta.Schema, f: std.meta.Field) -> Vec<std.meta.Expr> fails { std.meta.Refused } {
     let out: Vec<std.meta.Expr> = []
+    let known: Vec<(u64, u64)> = []
     let (ty, min_items, min_len) = (f.ty, least(f.attrs, "min_items")?, least(f.attrs, "min_len")?)
     loop {
         match inside(s, ty) {
@@ -153,8 +157,7 @@ priv fn sizes_of(mut b: std.meta.Builder, s: std.meta.Schema, f: std.meta.Field)
             .Maybe { item } => ty = item,
             .Nothing => return out,
         }
-        let path: Vec<u64> = []
-        out.push(std.meta.u64_lit(mut b, size_of(s, ty, min_items, min_len, mut path)?))
+        out.push(std.meta.u64_lit(mut b, size_of(s, ty, min_items, min_len, mut Vec.new<u64>(), mut known)?))
     }
 }
 

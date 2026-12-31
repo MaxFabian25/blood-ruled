@@ -139,6 +139,12 @@ pub struct Rows { @ruled.Rules(min_items: 300, max_items: 300) pub rows: Vec<Row
 pub struct Long { @ruled.Rules(min_len: 2000) pub body: str, pub p: Option<u8>, pub tags: Vec<u8> }
 
 @derive(ruled.Rules)
+pub struct Good { @ruled.Rules(max_len: 30) pub name: str, @ruled.Rules(max_items: 6) pub tags: Vec<bool> }
+
+@derive(ruled.Rules)
+pub struct Stock { @ruled.Rules(min_items: 900, max_items: 1000) pub goods: Vec<Good> }
+
+@derive(ruled.Rules)
 pub struct Ends {
     @ruled.Rules(min: -5, max: 100) pub small: i8,
     @ruled.Rules(min: -100, max: 5) pub below: i64,

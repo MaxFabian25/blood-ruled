@@ -6,27 +6,19 @@
 ///
 /// - **On a way that leads back to its own type,** no value goes over its room, and so every tree ends.
 /// - **Anywhere else** the type itself ends the value. What costs more than the room only gets rarer there.
+///
+/// Each decision is a choice that the tape records, and 0 is the simplest. `blood test` draws them in its own machine, so one
+/// that is made past `pick`, `uint_span` and `int_span` can't be repeated, made smaller or found by `--fuzz`.
 namespace ruled
 
 /// How many choices a value may take beyond those that it must.
 const ROOM: u64 = 1000
 
+/// What an item gets at least where the type itself ends the value, so that its own limits still come up in a long list.
+const ITEM_ROOM: u64 = 10
+
 /// The size of a type for which no value ends, because each holds another one of itself.
 const ENDLESS: u64 = std.u64.MAX
-
-/// Whether the next choice is a new one, and not read from a record or all zero.
-priv fn is_fresh(tape: std.Tape) -> bool {
-    tape.at >= tape.draws.len() && !tape.zeros_only && !(tape.mode is std.tape.TapeMode.StrictReplay)
-}
-
-/// Makes the next choice `choice`, unless the tape has one already. So a value that comes up often still takes one choice
-/// over its whole range, and Blood can make it smaller step by step.
-priv fn suggest(choice: u64, mut tape: std.Tape) { if is_fresh(tape) { tape.draws.push(choice) } }
-
-/// Whether what `cost`s this much may be drawn: always within the room, and rarer the further it goes over.
-priv fn affords(cost: u64, room: u64, mut tape: std.Tape) -> bool {
-    cost <= room || tape.rng.below((cost / std.num.max<u64>(room, 1)).saturating_add(1)) == 0
-}
 
 /// Whether this place may not go over its room, because the way through it leads back to its own type. The first such place
 /// on the way may, so that both ends of its limit come up.
@@ -35,70 +27,72 @@ priv fn is_strict(limits: Limits) -> bool { limits.rounds > 1 && limits.again }
 /// Whether the way led back often enough, as in `std.Draw`.
 priv fn is_deep(limits: Limits) -> bool { limits.again && limits.rounds > std.draw.MAX_DEPTH }
 
-/// A number of characters or items: the least, the most, or a few more than the least. Each takes `size` choices.
+/// How much rarer something gets that costs this much. Within the room it is 1.
+priv fn rarity(cost: u64, room: u64) -> u64 { if cost <= room { 1 } else { (cost / std.num.max<u64>(room, 1)).saturating_add(1) } }
+
+/// A number of characters or items: one time in five the most, the least or any between, and otherwise a few more than the
+/// least. Each takes `size` choices.
+///
+/// It is one choice. The first part of its range counts up from the least, and that is where Blood ends up when it lowers the
+/// choice. The parts after it only make some lengths more frequent.
 priv fn amount(min: Option<u64>, max: Option<u64>, usual: u64, size: u64, limits: Limits, mut tape: std.Tape) -> u64 {
     let low = min ?? 0
-    // The derive allows no `min` near the end of `u64`.
-    let near = std.num.min<u64>(max ?? low + usual, low + usual)
-    // Nobody waits for more than this.
-    let high = if max is .Some(m) && m <= LONGEST.to_u64() { m } else { near }
-    if is_strict(limits) {
-        let most = low + limits.room / size
-        near = std.num.min<u64>(near, most)
-        high = std.num.min<u64>(high, most)
-    }
     if is_deep(limits) || size == ENDLESS { return low }
-    if is_fresh(tape) {
-        let n = match tape.rng.below(4) { 0 => low, 1 => high, _ => low + tape.rng.below(near - low + 1) }
-        if !affords((n - low).saturating_mul(size), limits.room, mut tape) { n = std.num.min<u64>(n, near) }
-        if !affords((n - low).saturating_mul(size), limits.room, mut tape) { n = low }
-        suggest(n - low, mut tape)
-    }
-    tape.uint_span(low, high)
+    // The derive allows no `min` near the end of `u64`.
+    let near = std.num.min<u64>(max ?? low + usual, low + usual) - low
+    // Nobody waits for more than this.
+    let far = if max is .Some(m) && m <= LONGEST.to_u64() { m - low } else { near }
+    let most = limits.room / size
+    near = std.num.min<u64>(near, most)
+    if is_strict(limits) { far = std.num.min<u64>(far, most) }
+    let part = far + 1
+    let rare = std.num.min<u64>(rarity(far.saturating_mul(size), limits.room), 1 << 40)
+    let choice = tape.uint_span(0, part * 5 * rare - 1)
+    low + (match choice / part { 0 => choice, 1 => far, 2 => 0, _ => choice % (near + 1) })
 }
 
-/// The choice with which `std.Tape.int_span` gives `x`. It counts away from 0.
-priv fn choice_of(x: i64, low: i64, high: i64) -> u64 {
-    if low >= 0 { return x.to_u64() - low.to_u64() }
-    let size = if x < 0 { 0u64.wrapping_sub(x.to_u64()) } else { x.to_u64() }
-    if high <= 0 { return size - 0u64.wrapping_sub(high.to_u64()) }
-    let nearer = std.num.min<u64>(high.to_u64(), 0u64.wrapping_sub(low.to_u64()))
-    if size > nearer { size + nearer } else if x > 0 { 2 * size - 1 } else { 2 * size }
+/// How far a number stands from the simplest one, up to `span`: about one time in eight at the far end, one in eight at the
+/// place `other`, and else anywhere. It is one choice in parts too. Where `u64` has no room for them, they take the place of
+/// the numbers next to the far end.
+priv fn distance(span: u64, other: u64, mut tape: std.Tape) -> u64 {
+    let part = span / 6 + 1
+    let wide = span <= std.u64.MAX / 2
+    let plain = if wide { span } else { span - 2 * part }
+    let choice = tape.uint_span(0, plain + 2 * part)
+    if choice <= plain { choice } else if choice <= plain + part { span } else { other }
 }
 
-/// A whole number, one time in four at the edge.
-priv fn draw_between(low: i64, high: i64, mut tape: std.Tape) -> i64 {
-    if is_fresh(tape) {
-        match tape.rng.below(8) {
-            0 => suggest(choice_of(low, low, high), mut tape),
-            1 => suggest(choice_of(high, low, high), mut tape),
-            _ => {},
-        }
-    }
-    tape.int_span(low, high)
+/// A whole number. The simplest is the one next to 0, and those on both sides of 0 take turns, as in `std.Tape.int_span`.
+priv fn whole_between(low: i64, high: i64, mut tape: std.Tape) -> i64 {
+    let span = high.to_u64().wrapping_sub(low.to_u64())
+    if low >= 0 { return low.to_u64().wrapping_add(distance(span, 0, mut tape)).to_i64() }
+    if high <= 0 { return high.to_u64().wrapping_sub(distance(span, 0, mut tape)).to_i64() }
+    let (above, below) = (high.to_u64(), 0u64.wrapping_sub(low.to_u64()))
+    let both = 2 * std.num.min<u64>(above, below)
+    let d = distance(span, if above > below { both } else { both - 1 }, mut tape)
+    if d > both { return if above > below { (d - both / 2).to_i64() } else { 0u64.wrapping_sub(d - both / 2).to_i64() } }
+    if d % 2 == 1 { (d / 2 + 1).to_i64() } else { 0u64.wrapping_sub(d / 2).to_i64() }
 }
 
 priv fn draw_whole(lo: i64, hi: i64, limits: Limits, mut tape: std.Tape) -> i64 {
     if limits.example_only { return std.num.parse_i64(limits.example) catch { std.Malformed { .. } | std.Overflow { .. } => give_up<i64>() } }
-    draw_between(std.num.max<i64>(lo, limits.min ?? lo), std.num.min<i64>(hi, limits.max ?? hi), mut tape)
+    whole_between(std.num.max<i64>(lo, limits.min ?? lo), std.num.min<i64>(hi, limits.max ?? hi), mut tape)
 }
 
 priv fn draw_u64(limits: Limits, mut tape: std.Tape) -> u64 {
     if limits.example_only { return std.num.parse_u64(limits.example) catch { std.Malformed { .. } | std.Overflow { .. } => give_up<u64>() } }
     let low = (limits.min ?? 0).to_u64()
     let high = if limits.max is .Some(m) { m.to_u64() } else { std.u64.MAX }
-    if is_fresh(tape) { match tape.rng.below(8) { 0 => suggest(0, mut tape), 1 => suggest(high - low, mut tape), _ => {} } }
-    tape.uint_span(low, high)
+    low + distance(high - low, 0, mut tape)
 }
 
 priv fn draw_decimal(limits: Limits, mut tape: std.Tape) -> f64 {
     if limits.example_only { return std.num.parse_f64(limits.example) catch { std.Malformed { .. } => give_up<f64>() } }
     let low = limits.min ?? std.num.max<i64>(limits.max ?? 1000, std.i64.MIN + 1000) - 1000
     let high = limits.max ?? std.num.min<i64>(low, std.i64.MAX - 1000) + 1000
-    let whole = draw_between(low, high, mut tape)
-    if whole == high { return whole.to_f64() }
-    if is_fresh(tape) && tape.rng.below(2) == 0 { suggest(0, mut tape) }
-    whole.to_f64() + tape.pick(4).to_f64() / 4.0
+    let whole = whole_between(low, high, mut tape)
+    let quarters = tape.pick(8)
+    if whole == high || quarters > 3 { whole.to_f64() } else { whole.to_f64() + quarters.to_f64() / 4.0 }
 }
 
 const LETTERS: [str; 12] = ["a", "b", "Z", "7", " ", "-", "\"", "\\", "\n", "ø", "漢", "😀"]
@@ -131,7 +125,7 @@ priv fn draw_list<T: Rules>(limits: Limits, mut tape: std.Tape) -> Vec<T> {
     let xs: Vec<T> = Vec.with_capacity<T>(n)
     if n == 0 { return xs }
     let left = limits.room.saturating_sub((n - low).saturating_mul(size))
-    let inner = inside_of(of_items(limits), left / n)
+    let inner = inside_of(of_items(limits), if limits.again { left / n } else { std.num.max<u64>(left / n, ITEM_ROOM) })
     for _ in 0..n {
         let start = tape.at
         xs.push(T.draw_within(inner, mut tape))
@@ -143,8 +137,8 @@ priv fn draw_list<T: Rules>(limits: Limits, mut tape: std.Tape) -> Vec<T> {
 priv fn draw_maybe<T: Rules>(limits: Limits, mut tape: std.Tape) -> Option<T> {
     let size = limits.sizes[0]
     if size == ENDLESS || is_deep(limits) || (is_strict(limits) && size > limits.room) { return .None }
-    if is_fresh(tape) && !affords(size, limits.room, mut tape) { suggest(0, mut tape) }
-    if !tape.enter() { return .None }
+    if tape.pick(rarity(size, limits.room).saturating_mul(2)) != 1 { return .None }
+    tape.step_in()
     let x = T.draw_within(inside_of(limits.clone(), limits.room.saturating_sub(size)), mut tape)
     tape.leave()
     .Some(x)
