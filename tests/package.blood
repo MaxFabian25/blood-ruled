@@ -1,0 +1,11 @@
+/// `tests`: what a program that uses `ruled` sees. They have a package of their own, so that the core needs no `http`.
+Package {
+    name: "tests"
+    src: "."
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    test_caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    deps: [
+        Dep { name: "ruled" }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

@@ -1,0 +1,38 @@
+/// Between a type and the same type without the rules inside it, such as `Vec<Number>` and `Vec<u16>`. Blood gives a type
+/// with a rule no impl of its own, so everything else in this package works on the plain type. The derive writes the
+/// loops, because only code written for the one type can ask its rule.
+namespace ruled
+
+pub fn ruled.internal.enter_key(name: str, mut r: Reader) { r.enter(.Key { name: name.clone() }) }
+pub fn ruled.internal.enter_item(at: u64, mut r: Reader) { r.enter(.Index { at }) }
+pub fn ruled.internal.back(mut r: Reader) { r.leave() }
+pub fn ruled.internal.broke(name: str, mut r: Reader) { r.report(.Rule { name: name.clone() }) }
+pub fn ruled.internal.reader() -> Reader { Reader {} }
+
+/// The items last to first, so that `take` gives them in their order.
+pub fn ruled.internal.turned<T>(move xs: Vec<T>) -> Vec<T> {
+    let out: Vec<T> = Vec.with_capacity<T>(xs.len())
+    while xs.len() > 0 { out.push(ruled.internal.take<T>(mut xs)) }
+    out
+}
+
+pub fn ruled.internal.take<T>(mut xs: Vec<T>) -> T { xs.pop() catch { _ => give_up<T>() } }
+pub fn ruled.internal.empty<T>() -> Vec<T> { [] }
+pub fn ruled.internal.size<T>(xs: Vec<T>) -> u64 { xs.len() }
+pub fn ruled.internal.keep<T>(mut xs: Vec<T>, move x: Option<T>) { if move x is .Some(v) { xs.push(v) } }
+
+/// The list, unless one of its `n` items broke its rule.
+pub fn ruled.internal.complete<T>(move xs: Vec<T>, n: u64) -> Option<Vec<T>> { if xs.len() == n { .Some(xs) } else { .None } }
+
+pub fn ruled.internal.is_some<T>(x: Option<T>) -> bool { x is .Some(_) }
+pub fn ruled.internal.is_none<T>(x: Option<T>) -> bool { x is .None }
+pub fn ruled.internal.got<T>(move x: Option<T>) -> T { match move x { .Some(v) => v, .None => give_up<T>() } }
+pub fn ruled.internal.nothing<T>() -> Option<T> { .None }
+
+/// An `Option` whose content was converted. `None` means that the content broke its rule.
+pub fn ruled.internal.around<T>(move x: Option<T>) -> Option<Option<T>> { match move x { .Some(v) => .Some(.Some(v)), .None => .None } }
+
+/// A value of a type with a rule, as its plain type. Blood converts it in the call.
+pub fn ruled.internal.plain<T>(move x: T) -> Option<T> { .Some(x) }
+
+pub fn ruled.internal.copy<T: std.Clone>(x: T) -> T { x.clone() }

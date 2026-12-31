@@ -1,0 +1,41 @@
+/// The JSON Schema says what the reading enforces.
+namespace tests
+
+test "a schema with every kind of limit" {
+    let want = r#"{"type":"object","properties":{"number":{"type":"integer","minimum":1,"maximum":9999},"restsOn":{"type":"array","items":{"type":"integer","minimum":1,"maximum":9999},"maxItems":3},"options":{"type":"array","items":{"type":"object","properties":{"level":{"type":"string","enum":["low","High"],"description":"How loud."},"text":{"type":"string","minLength":1,"maxLength":8,"description":"The option in a few words."}},"required":["level","text"],"additionalProperties":false},"minItems":2,"maxItems":4},"picked":{"type":"string","enum":["low","High"],"description":"How loud."},"note":{"anyOf":[{"type":"integer","minimum":-128,"maximum":10},{"type":"null"}]}},"required":["number","restsOn","options"],"additionalProperties":false}"#
+    let have = Question.json_schema().encode()
+    if have != want { let _ = dbg(have.clone()) }
+    assert have == want
+}
+
+test "the rules of types" {
+    let s = Ruled.json_schema()
+    assert s.get("required")?.encode() == r#"["one","grid","list_of_some","even","name"]"#
+    let grid = s.get("properties")?.get("grid")?.encode()
+    assert grid == r#"{"type":"array","items":{"type":"array","items":{"type":"integer","minimum":1,"maximum":9999}},"minItems":1,"maxItems":3}"#
+    assert s.get("properties")?.get("some")?.encode() == r#"{"anyOf":[{"type":"integer","minimum":1,"maximum":50},{"type":"null"}]}"#
+    assert s.get("properties")?.get("name")?.encode() == r#"{"type":"string","minLength":1,"maxLength":4}"#
+    assert s.get("properties")?.get("even")?.encode() == r#"{"type":"array","items":{"type":"integer","minimum":0,"maximum":4294967295,"examples":[2]}}"#
+}
+
+test "a type that contains itself" {
+    let s = Node.json_schema().encode()
+    if s != r##"{"$id":"tests.Node","$ref":"#/$defs/tests.Node","$defs":{"tests.Node":{"type":"object","properties":{"name":{"type":"string","maxLength":3},"children":{"type":"array","items":{"$ref":"#/$defs/tests.Node"}}},"required":["name","children"],"additionalProperties":false}}}"## { let _ = dbg(s.clone()); assert false }
+    let f = Forest.json_schema()
+    assert f.get("$$id")?.encode() == "\"tests.Forest\"" && f.get("$$defs")?.get("tests.Node")?.get("type")?.encode() == "\"object\""
+    assert f.get("properties")?.get("trees")?.get("items")?.encode() == r##"{"$ref":"#/$defs/tests.Node"}"##
+}
+
+test "open types, patterns and examples" {
+    let s = Loose.json_schema()
+    assert (try s.get("additionalProperties")) is .Err(_)
+    assert s.get("properties")?.get("word")?.encode() == r#"{"type":"string","maxLength":5,"pattern":"^[a-z]+$","examples":["abc"]}"#
+}
+
+test "whole types of numbers" {
+    let s = Numbers.json_schema().encode()
+    assert s.contains(r#""d":{"type":"integer","minimum":0,"maximum":18446744073709551615}"#)
+    assert s.contains(r#""h":{"type":"integer","minimum":-9223372036854775808,"maximum":9223372036854775807}"#)
+    assert s.contains(r#""share":{"type":"number","minimum":0,"maximum":1}"#)
+    assert Empty.json_schema().encode() == r#"{"type":"object","properties":{},"additionalProperties":false}"#
+}

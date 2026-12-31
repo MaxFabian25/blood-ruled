@@ -1,0 +1,99 @@
+/// The types that a rule can be about.
+namespace ruled
+
+impl Rules for u8 {
+    fn read(node: std.json.DocNode, limits: Limits, mut r: Reader) -> Self fails { Stop } { whole(node, 0, 255, limits, mut r)?.to_u8() }
+    fn describe(limits: Limits, mut _d: Describer) -> std.json.Value { int_shape(0, 255, limits) }
+    fn draw_within(limits: Limits, mut tape: std.Tape) -> Self { draw_whole(0, 255, limits, mut tape).to_u8() }
+}
+
+impl Rules for u16 {
+    fn read(node: std.json.DocNode, limits: Limits, mut r: Reader) -> Self fails { Stop } { whole(node, 0, 65535, limits, mut r)?.to_u16() }
+    fn describe(limits: Limits, mut _d: Describer) -> std.json.Value { int_shape(0, 65535, limits) }
+    fn draw_within(limits: Limits, mut tape: std.Tape) -> Self { draw_whole(0, 65535, limits, mut tape).to_u16() }
+}
+
+impl Rules for u32 {
+    fn read(node: std.json.DocNode, limits: Limits, mut r: Reader) -> Self fails { Stop } { whole(node, 0, 4294967295, limits, mut r)?.to_u32() }
+    fn describe(limits: Limits, mut _d: Describer) -> std.json.Value { int_shape(0, 4294967295, limits) }
+    fn draw_within(limits: Limits, mut tape: std.Tape) -> Self { draw_whole(0, 4294967295, limits, mut tape).to_u32() }
+}
+
+impl Rules for i8 {
+    fn read(node: std.json.DocNode, limits: Limits, mut r: Reader) -> Self fails { Stop } { whole(node, -128, 127, limits, mut r)?.to_i8() }
+    fn describe(limits: Limits, mut _d: Describer) -> std.json.Value { int_shape(-128, 127, limits) }
+    fn draw_within(limits: Limits, mut tape: std.Tape) -> Self { draw_whole(-128, 127, limits, mut tape).to_i8() }
+}
+
+impl Rules for i16 {
+    fn read(node: std.json.DocNode, limits: Limits, mut r: Reader) -> Self fails { Stop } { whole(node, -32768, 32767, limits, mut r)?.to_i16() }
+    fn describe(limits: Limits, mut _d: Describer) -> std.json.Value { int_shape(-32768, 32767, limits) }
+    fn draw_within(limits: Limits, mut tape: std.Tape) -> Self { draw_whole(-32768, 32767, limits, mut tape).to_i16() }
+}
+
+impl Rules for i32 {
+    fn read(node: std.json.DocNode, limits: Limits, mut r: Reader) -> Self fails { Stop } { whole(node, -2147483648, 2147483647, limits, mut r)?.to_i32() }
+    fn describe(limits: Limits, mut _d: Describer) -> std.json.Value { int_shape(-2147483648, 2147483647, limits) }
+    fn draw_within(limits: Limits, mut tape: std.Tape) -> Self { draw_whole(-2147483648, 2147483647, limits, mut tape).to_i32() }
+}
+
+impl Rules for i64 {
+    fn read(node: std.json.DocNode, limits: Limits, mut r: Reader) -> Self fails { Stop } { whole(node, std.i64.MIN, std.i64.MAX, limits, mut r)? }
+    fn describe(limits: Limits, mut _d: Describer) -> std.json.Value { int_shape(std.i64.MIN, std.i64.MAX, limits) }
+    fn draw_within(limits: Limits, mut tape: std.Tape) -> Self { draw_whole(std.i64.MIN, std.i64.MAX, limits, mut tape) }
+}
+
+impl Rules for u64 {
+    fn read(node: std.json.DocNode, limits: Limits, mut r: Reader) -> Self fails { Stop } { whole_u64(node, limits, mut r)? }
+    fn describe(limits: Limits, mut _d: Describer) -> std.json.Value { u64_shape(limits) }
+    fn draw_within(limits: Limits, mut tape: std.Tape) -> Self {
+        // The numbers above `i64` need a way of their own.
+        if limits.max is .None && tape.pick(8) == 7 { return std.u64.MAX - tape.pick(3) }
+        draw_whole(0, std.i64.MAX, limits, mut tape).to_u64()
+    }
+}
+
+impl Rules for f64 {
+    fn read(node: std.json.DocNode, limits: Limits, mut r: Reader) -> Self fails { Stop } { decimal(node, limits, mut r)? }
+    fn describe(limits: Limits, mut _d: Describer) -> std.json.Value { decimal_shape(limits) }
+    fn draw_within(limits: Limits, mut tape: std.Tape) -> Self { draw_decimal(limits, mut tape) }
+}
+
+impl Rules for bool {
+    fn read(node: std.json.DocNode, limits: Limits, mut r: Reader) -> Self fails { Stop } {
+        let _ = limits
+        let .Some(x) = node.as_bool() else { return wrong_kind<bool>(.Truth, mut r)? }
+        x
+    }
+    fn describe(limits: Limits, mut _d: Describer) -> std.json.Value {
+        let _ = limits
+        let o = std.json.object()
+        o.push("type", words("boolean"))
+        o.finish()
+    }
+    fn draw_within(limits: Limits, mut tape: std.Tape) -> Self {
+        let _ = limits
+        tape.bool()
+    }
+}
+
+impl Rules for str {
+    fn read(node: std.json.DocNode, limits: Limits, mut r: Reader) -> Self fails { Stop } { text(node, limits, mut r)? }
+    fn describe(limits: Limits, mut _d: Describer) -> std.json.Value { text_shape(limits) }
+    fn draw_within(limits: Limits, mut tape: std.Tape) -> Self { draw_text(limits, mut tape) }
+}
+
+impl<T: Rules> Rules for Vec<T> {
+    fn read(node: std.json.DocNode, limits: Limits, mut r: Reader) -> Self fails { Stop } { list<T>(node, limits, mut r)? }
+    fn describe(limits: Limits, mut d: Describer) -> std.json.Value { list_shape(T.describe(of_items(limits), mut d), limits) }
+    fn draw_within(limits: Limits, mut tape: std.Tape) -> Self { draw_list<T>(limits, mut tape) }
+}
+
+impl<T: Rules> Rules for Option<T> {
+    fn read(node: std.json.DocNode, limits: Limits, mut r: Reader) -> Self fails { Stop } {
+        if node.is_null() && !limits.not_null { return .None }
+        .Some(T.read(node, limits, mut r)?)
+    }
+    fn describe(limits: Limits, mut d: Describer) -> std.json.Value { maybe_shape(T.describe(limits, mut d), limits) }
+    fn draw_within(limits: Limits, mut tape: std.Tape) -> Self { draw_maybe<T>(limits, mut tape) }
+}

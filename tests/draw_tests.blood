@@ -1,0 +1,26 @@
+/// Test data: every value that is drawn keeps the rules, so it can be written and read again.
+namespace tests
+
+
+test "questions" (seed: u64, mut t: std.Tape) { let _ = seed; let q = std.Draw.draw<Question>(mut t); assert mistakes<Question>(std.json.encode(q)) == "none" }
+test "each place for a rule" (seed: u64, mut t: std.Tape) { let _ = seed; let r = std.Draw.draw<Ruled>(mut t); assert mistakes<Ruled>(std.json.encode(r)) == "none" }
+test "trees" (seed: u64, mut t: std.Tape) { let _ = seed; let n = std.Draw.draw<Node>(mut t); assert ruled.decode<Node>(std.json.encode(n))? == n }
+test "a tree inside another type" (seed: u64, mut t: std.Tape) { let _ = seed; let f = std.Draw.draw<Forest>(mut t); assert ruled.decode<Forest>(std.json.encode(f))? == f }
+test "patterns give their example" (seed: u64, mut t: std.Tape) { let _ = seed; let l = std.Draw.draw<Loose>(mut t); assert l.word == "abc" && ruled.decode<Loose>(std.json.encode(l))? == l }
+test "numbers" (seed: u64, mut t: std.Tape) { let _ = seed; let n = std.Draw.draw<Numbers>(mut t); assert ruled.decode<Numbers>(std.json.encode(n))? == n }
+
+test "the draws reach both ends" {
+    let (least, most, short, long) = (false, false, false, false)
+    for seed in 0..300 {
+        let t = std.tape.fresh(seed)
+        let q = std.Draw.draw<Question>(mut t)
+        let n: u16 = q.number
+        if n == 1 { least = true }
+        if n == 9999 { most = true }
+        if q.options.len() == 2 { short = true }
+        if q.options.len() == 4 { long = true }
+    }
+    assert least && most && short && long
+}
+
+test "a tape of zeros ends" { let t = std.tape.zeros(); let r = std.Draw.draw<Ruled>(mut t); assert mistakes<Ruled>(std.json.encode(r)) == "none" }

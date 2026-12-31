@@ -1,0 +1,26 @@
+/// Blood's own `http.Api` has never heard of `ruled`, and still refuses a body that breaks a rule.
+namespace tests
+
+@derive(http.Api)
+pub service Choices {
+    @http.post(path: "/choices", status: 201)
+    fn create(input: Choice) -> str
+}
+
+priv layer ChoicesLive: Choices { fn create(input: Choice) -> str { "made ${input.text}" } }
+
+priv fn send(body: str) -> u16 needs { http.Call } {
+    let made = try http.Call.execute(http.ClientRequest.post("http://local/choices").with_json_body(body))
+    match made { .Ok(r) => r.status, .Err(_) => 0 }
+}
+
+test "http.Api refuses what the rules refuse" {
+    provide { ChoicesLive, Choices.Http.App } {
+        provide { http.Call.Loopback } {
+            assert send(r#"{"level":"low","text":"milk"}"#) == 201
+            assert send(r#"{"level":"low","text":""}"#) == 422
+            assert send(r#"{"level":"low","text":"123456789"}"#) == 422
+            assert send(r#"{"level":"loud","text":"milk"}"#) == 422
+        }
+    }
+}

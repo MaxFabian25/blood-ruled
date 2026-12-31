@@ -1,0 +1,78 @@
+/// Test data that keeps the rules. Every value comes from a `std.Tape`, so Blood can repeat it and make it smaller.
+namespace ruled
+
+/// A number of characters or items: the least, the most, or something between. `usual` limits how far it goes where the
+/// field sets no upper limit, or one that would make each test slow.
+priv fn amount(min: Option<u64>, max: Option<u64>, usual: u64, mut tape: std.Tape) -> u64 {
+    let low = min ?? 0
+    let high = max ?? low + usual
+    match tape.pick(4) {
+        0 => low,
+        1 => if high - low <= 300 { high } else { low + usual },
+        _ => tape.uint_span(low, std.num.min<u64>(high, low + usual)),
+    }
+}
+
+/// A whole number, one time in four at the edge.
+priv fn draw_whole(lo: i64, hi: i64, limits: Limits, mut tape: std.Tape) -> i64 {
+    if limits.example_only { return std.num.parse_i64(limits.example) catch { _ => give_up<i64>() } }
+    let low = std.num.max<i64>(lo, limits.min ?? lo)
+    let high = std.num.min<i64>(hi, limits.max ?? hi)
+    match tape.pick(8) { 6 => low, 7 => high, _ => tape.int_span(low, high) }
+}
+
+priv fn draw_decimal(limits: Limits, mut tape: std.Tape) -> f64 {
+    if limits.example_only { return std.num.parse_f64(limits.example) catch { _ => give_up<f64>() } }
+    let low = limits.min ?? (limits.max ?? 1000) - 1000
+    let high = limits.max ?? low + 1000
+    let whole = tape.int_span(low, high)
+    if whole < high { whole.to_f64() + tape.pick(4).to_f64() / 4.0 } else { whole.to_f64() }
+}
+
+const LETTERS: [str; 12] = ["a", "b", "Z", "7", " ", "-", "\"", "\\", "\n", "ø", "漢", "😀"]
+
+priv fn draw_text(limits: Limits, mut tape: std.Tape) -> str {
+    // Nothing can be drawn from a pattern, so the derive asks for an example there.
+    if limits.pattern is .Some(_) || limits.example_only { return limits.example.clone() }
+    let s = ""
+    for _ in 0..amount(limits.min_len, limits.max_len, 12, mut tape) { s.push(LETTERS[tape.pick(12)]) }
+    s
+}
+
+/// How deep a drawn value goes before lists and options stay empty, as in `std.Draw`.
+priv fn is_deep(tape: std.Tape) -> bool { tape.depth >= std.draw.MAX_DEPTH }
+
+priv fn draw_list<T: Rules>(limits: Limits, mut tape: std.Tape) -> Vec<T> {
+    let n = if is_deep(tape) { limits.min_items ?? 0 } else { amount(limits.min_items, limits.max_items, 3, mut tape) }
+    let inner = of_items(limits)
+    let xs: Vec<T> = []
+    tape.step_in()
+    for _ in 0..n { xs.push(T.draw_within(inner, mut tape)) }
+    tape.leave()
+    xs
+}
+
+priv fn draw_maybe<T: Rules>(limits: Limits, mut tape: std.Tape) -> Option<T> {
+    if is_deep(tape) || !tape.enter() { return .None }
+    let x = T.draw_within(limits, mut tape)
+    tape.leave()
+    .Some(x)
+}
+
+pub fn ruled.internal.draw_one<T: Rules>(limits: Limits, mut tape: std.Tape) -> T { T.draw_within(limits, mut tape) }
+
+pub fn ruled.internal.draw_any<T: Rules>(mut tape: std.Tape) -> T { T.draw_within(Limits {}, mut tape) }
+
+/// Ends the struct that `step_in` began.
+pub fn ruled.internal.drawn<T>(move x: T, mut tape: std.Tape) -> T {
+    tape.leave()
+    x
+}
+
+/// The limits for the draw number `n` of one field. A rule that the derive couldn't read may refuse what is drawn. After
+/// 50 of those this gives the example alone.
+pub fn ruled.internal.attempt(limits: Limits, n: u64) -> Limits {
+    if n < 50 { return limits.clone() }
+    if n > 50 || limits.example.is_empty() { return give_up<Limits>() }
+    Limits { example_only: true, ..limits.clone() }
+}

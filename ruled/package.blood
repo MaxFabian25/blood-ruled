@@ -1,0 +1,8 @@
+/// `ruled`: the rules of a field, written once. It may reach nothing outside the program.
+Package {
+    name: "ruled"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    deps: [Dep { name: "regex", source: .Blood }]
+}

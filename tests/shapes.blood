@@ -1,0 +1,67 @@
+/// The types that the tests use, as a program outside `ruled` would write them.
+namespace tests
+
+pub type Number = u16 where self >= 1 && self <= 9999
+pub type Even = u32 where self % 2 == 0
+pub type Name = str where self.len() >= 1
+
+/// How loud.
+@derive(ruled.Rules, Eq, Show)
+pub enum Level { @ruled.Rules(rename: "low") Low, High }
+
+@derive(ruled.Rules, Eq, Show)
+pub struct Choice {
+    pub level: Level,
+    /// The option
+    /// in a few words.
+    @ruled.Rules(min_len: 1, max_len: 8) pub text: str,
+}
+
+@derive(ruled.Rules)
+pub struct Question {
+    pub number: Number,
+    @ruled.Rules(rename: "restsOn", max_items: 3) pub rests_on: Vec<Number>,
+    @ruled.Rules(min_items: 2, max_items: 4) pub options: Vec<Choice>,
+    @ruled.Rules(not_null) pub picked: Option<Level>,
+    @ruled.Rules(max: 10) pub note: Option<i8>,
+}
+
+/// Each place where a type with a rule may stand.
+@derive(ruled.Rules)
+pub struct Ruled {
+    pub one: Number,
+    @ruled.Rules(min_items: 1, max_items: 3) pub grid: Vec<Vec<Number>>,
+    @ruled.Rules(max: 50) pub some: Option<Number>,
+    @ruled.Rules(not_null) pub some_list: Option<Vec<Number>>,
+    pub list_of_some: Vec<Option<Number>>,
+    @ruled.Rules(example: "2") pub even: Vec<Even>,
+    @ruled.Rules(min_len: 1, max_len: 4) pub name: Name,
+}
+
+@derive(ruled.Rules, Eq, Show)
+pub struct Node { @ruled.Rules(max_len: 3) pub name: str, pub children: Vec<Node> }
+
+@derive(ruled.Rules, Eq, Show)
+pub struct Forest { pub trees: Vec<Node>, pub best: Option<Node> }
+
+@derive(ruled.Rules, Eq, Show)
+@ruled.Rules(open)
+pub struct Loose {
+    @ruled.Rules(pattern: "^[a-z]+$$", example: "abc", max_len: 5) pub word: str,
+    @ruled.Rules(pattern: "[0-9]", example: "a1") pub codes: Vec<str>,
+}
+
+@derive(ruled.Rules, Eq, Show)
+pub struct Numbers {
+    pub a: u8, pub b: u16, pub c: u32, pub d: u64, pub e: i8, pub f: i16, pub g: i32, pub h: i64,
+    @ruled.Rules(min: 0, max: 1) pub share: f64,
+    pub yes: bool,
+}
+
+@derive(ruled.Rules, Eq, Show)
+pub struct Empty {}
+
+/// The mistakes in `text`, as lines.
+pub fn mistakes<T: ruled.Rules>(text: str) -> str {
+    try { let _ = ruled.decode<T>(text)?; "none" } catch { e => e.format() }
+}

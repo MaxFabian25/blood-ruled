@@ -1,0 +1,177 @@
+/// Reading: from a parsed value to a type, with every mistake on the way.
+namespace ruled
+
+priv fn wrong_kind<T>(expected: Kind, mut r: Reader) -> T fails { Stop } {
+    r.report(.Kind { expected })
+    fail Stop {}
+}
+
+/// A whole number from `lo` to `hi`, or closer where `limits` say so. `5.0` is whole, as in JSON Schema.
+priv fn whole(node: std.json.DocNode, lo: i64, hi: i64, limits: Limits, mut r: Reader) -> i64 fails { Stop } {
+    let low = std.num.max<i64>(lo, limits.min ?? lo)
+    let high = std.num.min<i64>(hi, limits.max ?? hi)
+    if node.as_i64() is .Some(x) {
+        if x >= low && x <= high { return x }
+        r.report(.Range { min: .Some(low), max: .Some(high) })
+        fail Stop {}
+    }
+    let .Some(f) = node.as_f64() else { return wrong_kind<i64>(.Number, mut r)? }
+    let is_whole = f.floor() == f
+    if !is_whole { r.report(.NotWhole) }
+    // Beyond 2^53 a float skips whole numbers, so such a value could be read as its neighbour.
+    let inside = f >= low.to_f64() && f <= high.to_f64()
+    if is_whole && inside && f.abs() <= 9007199254740992.0 { return f.to_i64() }
+    if is_whole || !inside { r.report(.Range { min: .Some(low), max: .Some(high) }) }
+    fail Stop {}
+}
+
+priv fn whole_u64(node: std.json.DocNode, limits: Limits, mut r: Reader) -> u64 fails { Stop } {
+    if node.as_u64() is .Some(x) {
+        let low = if limits.min is .Some(m) { m <= 0 || x >= m.to_u64() } else { true }
+        let high = if limits.max is .Some(m) { m >= 0 && x <= m.to_u64() } else { true }
+        if low && high { return x }
+        r.report(.Range { min: .Some(std.num.max<i64>(limits.min ?? 0, 0)), max: limits.max })
+        fail Stop {}
+    }
+    let .Some(f) = node.as_f64() else { return wrong_kind<u64>(.Number, mut r)? }
+    if f >= 0.0 && f <= 9007199254740992.0 { return whole(node, 0, std.i64.MAX, limits, mut r)?.to_u64() }
+    if f.floor() != f { r.report(.NotWhole) }
+    r.report(.Range { min: .Some(std.num.max<i64>(limits.min ?? 0, 0)), max: limits.max })
+    fail Stop {}
+}
+
+priv fn decimal(node: std.json.DocNode, limits: Limits, mut r: Reader) -> f64 fails { Stop } {
+    let .Some(f) = node.as_f64() else { return wrong_kind<f64>(.Number, mut r)? }
+    let low = if limits.min is .Some(m) { f >= m.to_f64() } else { true }
+    let high = if limits.max is .Some(m) { f <= m.to_f64() } else { true }
+    if low && high { return f }
+    r.report(.Range { min: limits.min, max: limits.max })
+    fail Stop {}
+}
+
+priv fn length(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+priv fn outside(n: u64, min: Option<u64>, max: Option<u64>) -> bool {
+    (min is .Some(a) && n < a) || (max is .Some(b) && n > b)
+}
+
+priv fn text(node: std.json.DocNode, limits: Limits, mut r: Reader) -> str fails { Stop } {
+    let .Some(s) = node.as_str() else { return wrong_kind<str>(.Text, mut r)? }
+    let ok = true
+    if limits.min_len is .Some(_) || limits.max_len is .Some(_) {
+        let found = length(s)
+        if outside(found, limits.min_len, limits.max_len) {
+            ok = false
+            r.report(.Length { min: limits.min_len, max: limits.max_len, found })
+        }
+    }
+    if limits.pattern is .Some(p) {
+        let matches = p.matches
+        if !matches(p.at, s) { ok = false; r.report(.Pattern { pattern: p.text.clone() }) }
+    }
+    if !ok { fail Stop {} }
+    s
+}
+
+/// One value, or `None` once its mistakes are in the list.
+pub fn ruled.internal.one<T: Rules>(node: std.json.DocNode, limits: Limits, mut r: Reader) -> Option<T> {
+    match move (try T.read(node, limits, mut r)) { .Ok(x) => .Some(x), .Err(_) => .None }
+}
+
+pub fn ruled.internal.need<T>(move x: Option<T>) -> T fails { Stop } {
+    match move x { .Some(v) => v, .None => fail Stop {} }
+}
+
+priv fn list<T: Rules>(node: std.json.DocNode, limits: Limits, mut r: Reader) -> Vec<T> fails { Stop } {
+    if !node.is_array() { return wrong_kind<Vec<T>>(.List, mut r)? }
+    let found = node.len()
+    let ok = !outside(found, limits.min_items, limits.max_items)
+    if !ok { r.report(.Items { min: limits.min_items, max: limits.max_items, found }) }
+    let inner = of_items(limits)
+    let xs: Vec<T> = []
+    let elems = node.elems()
+    let at: u64 = 0
+    while elems.next(node) is .Some(e) {
+        // The list of mistakes is full, so the rest can only cost time.
+        if r.more { fail Stop {} }
+        r.enter(.Index { at })
+        match move ruled.internal.one<T>(e, inner, mut r) { .Some(x) => xs.push(x), .None => { ok = false } }
+        r.leave()
+        at += 1
+    }
+    if !ok { fail Stop {} }
+    xs
+}
+
+/// Looks at the keys of an object: which are unknown, and which are there twice. `false` when it is no object.
+pub fn ruled.internal.keys(node: std.json.DocNode, known: [str], open: bool, mut r: Reader) -> bool {
+    if !node.is_object() { r.report(.Kind { expected: .Object }); return false }
+    let seen: Vec<u64> = Vec.filled(known.len / 64 + 1, 0)
+    let fields = node.fields()
+    while fields.next(node) is .Some(f) {
+        if r.more { return false }
+        let at: u64 = known.len
+        for i in 0..known.len { if f.key_eq(known[i]) { at = i; break } }
+        if at == known.len {
+            if !open && !r.skip_unknown { report_at(f.key_str(), .Unknown, mut r) }
+            continue
+        }
+        let bit: u64 = 1 << (at % 64)
+        if seen[at / 64] & bit != 0 { report_at(known[at], .Repeated, mut r) }
+        seen[at / 64] |= bit
+    }
+    true
+}
+
+pub fn Reader.enter(mut r: Reader, move step: Step) { r.path.push(step) }
+pub fn Reader.leave(mut r: Reader) { let _ = r.path.pop() catch { _ => Step.Index { at: 0 } } }
+
+priv fn report_at(key: str, move problem: Problem, mut r: Reader) {
+    r.enter(.Key { name: key.clone() })
+    r.report(problem)
+    r.leave()
+}
+
+/// A field that has to be there.
+pub fn ruled.internal.field<T: Rules>(node: std.json.DocNode, key: str, limits: Limits, mut r: Reader) -> Option<T> {
+    let .Some(v) = node.get(key) else { report_at(key, .Missing, mut r); return .None }
+    r.enter(.Key { name: key.clone() })
+    let got = ruled.internal.one<T>(v, limits, mut r)
+    r.leave()
+    got
+}
+
+/// A field that may be left out. `T` is what its `Option` holds.
+pub fn ruled.internal.option<T: Rules>(node: std.json.DocNode, key: str, limits: Limits, mut r: Reader) -> Option<Option<T>> {
+    if node.get(key) is .None { return .Some(.None) }
+    ruled.internal.field<Option<T>>(node, key, limits, mut r)
+}
+
+/// Which of `names` the text is.
+pub fn ruled.internal.pick(node: std.json.DocNode, names: [str], mut r: Reader) -> u64 fails { Stop } {
+    if node.as_str() is .Some(s) { for i in 0..names.len { if names[i] == s { return i } } }
+    r.report(.Choice { names: names.to_vec() })
+    fail Stop {}
+}
+
+/// `std.Json`'s reading. Its error has room for one place, so its text names every mistake.
+pub fn ruled.internal.from_wire<T: Rules>(bytes: [u8], mut at: u64, depth: u64) -> T from {} fails { std.json.Bad } {
+    let start = at
+    std.json.skip_value_at(bytes, mut at, depth)?
+    let doc = std.json.Doc.parse_bytes(bytes[start..at])?
+    try { ruled.decode_node<T>(doc.root(), Options {})? } catch {
+        Invalid { issues, more } => {
+            let first = issues[0].at()
+            let field: Option<str> = if first.is_empty() { .None } else { .Some(first) }
+            fail std.json.Bad { at: start, field, expected: std.text.join(lines(Invalid { issues, more }), "; "), found: .Other }
+        },
+    }
+}
+
+pub fn ruled.internal.absent<T>() -> T from {} fails { std.json.Bad } {
+    fail std.json.Bad { at: 0, field: .None, expected: "a value", found: .Missing }
+}

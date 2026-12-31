@@ -1,0 +1,478 @@
+/// The derive behind `@derive(ruled.Rules)`. It runs while compiling, reads the rules of each field, refuses those that
+/// contradict each other, and writes the impls.
+namespace ruled
+
+
+priv fn no(field: str, move reason: str) -> std.meta.Refused { std.meta.Refused { field: field.clone(), reason } }
+
+/// What a rule can be about, once lists and options are off.
+priv enum Leaf { Whole { low: i64, high: i64 }, Decimal, Text, Other }
+
+/// The bounds in the rule of a type, such as `self >= 1 && self < 100`.
+priv struct Bounds { has: u64 = 0, low: i64 = 0, high: i64 = 0 }
+
+priv fn number_in(word: str) -> Option<i64> {
+    let digits = word.replace("_", "")
+    for kind in ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64"] {
+        if digits.ends_with(kind) { digits = digits[0..digits.len() - kind.len()].clone(); break }
+    }
+    .Some(std.num.parse_i64(digits) catch { _ => return .None })
+}
+
+/// `None` when the rule says anything that isn't a bound. Blood gives an empty rule when it can't write one down (its
+/// issue 7896), which is the case for every rule with a call, such as `self.len() >= 1`.
+priv fn bounds(rule: str) -> Option<Bounds> {
+    if rule.trim().is_empty() { return .None }
+    let out = Bounds {}
+    for part in rule.split("&&") {
+        let ws: Vec<str> = [w.clone() for w in part.trim().split(" ") if !w.is_empty()]
+        if ws.len() != 3 { return .None }
+        let turned = ws[2] == "self"
+        if !turned && ws[0] != "self" { return .None }
+        let .Some(n) = number_in(if turned { ws[0] } else { ws[2] }) else { return .None }
+        let sign = if turned { match ws[1] { ">=" => "<=", ">" => "<", "<=" => ">=", "<" => ">", _ => "?" } } else { ws[1].clone() }
+        match sign {
+            ">=" => push_low(mut out, n),
+            ">" => if n == std.i64.MAX { return .None } else { push_low(mut out, n + 1) },
+            "<=" => push_high(mut out, n),
+            "<" => if n == std.i64.MIN { return .None } else { push_high(mut out, n - 1) },
+            _ => return .None,
+        }
+    }
+    .Some(out)
+}
+
+priv fn push_low(mut b: Bounds, n: i64) { if b.has & 1 == 0 || n > b.low { b.low = n }; b.has |= 1 }
+priv fn push_high(mut b: Bounds, n: i64) { if b.has & 2 == 0 || n < b.high { b.high = n }; b.has |= 2 }
+
+/// The type inside a list or an `Option`.
+priv enum Inside { List { item: std.meta.Ty }, Maybe { item: std.meta.Ty }, Nothing }
+
+priv fn inside(s: std.meta.Schema, ty: std.meta.Ty) -> Inside {
+    if std.meta.instance_item(s, ty, "std.Vec") is .Some(item) { return .List { item } }
+    if std.meta.instance_item(s, ty, "std.Option") is .Some(item) { return .Maybe { item } }
+    .Nothing
+}
+
+/// The rule in the type itself, when it has one.
+priv fn own_rule(s: std.meta.Schema, ty: std.meta.Ty) -> Option<(std.meta.Def, std.meta.Refined)> {
+    let .Named { def, .. } = std.meta.ty_node(s, ty) else { return .None }
+    let .Refined { refined } = std.meta.def_info(s, def).shape else { return .None }
+    .Some((def, refined))
+}
+
+/// Whether a type with a rule stands anywhere in this one.
+priv fn has_rule(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    if own_rule(s, ty) is .Some(_) { return true }
+    match std.meta.ty_node(s, ty) {
+        .Named { args, .. } => { for a in args { if has_rule(s, a) { return true } }; false },
+        .Tuple { items } => { for i in items { if has_rule(s, i) { return true } }; false },
+        .Array { elem, .. } | .Slice { elem } => has_rule(s, elem),
+        _ => false,
+    }
+}
+
+priv struct Facts { leaf: Leaf, lists: u64, optional: bool, unreadable: str, own: Bounds }
+
+priv fn facts(s: std.meta.Schema, f: std.meta.Field) -> Facts {
+    let out = Facts { leaf: .Other, lists: 0, optional: false, unreadable: "", own: Bounds {} }
+    let ty = f.ty
+    let first = true
+    loop {
+        match inside(s, ty) {
+            .List { item } => { out.lists += 1; ty = item },
+            .Maybe { item } => { if first { out.optional = true }; ty = item },
+            .Nothing => break,
+        }
+        first = false
+    }
+    if own_rule(s, ty) is .Some((_, r)) {
+        ty = r.base
+        if bounds(r.rule) is .Some(b) && leaf_of(s, ty) is .Whole { .. } { out.own = b } else { out.unreadable = r.name.clone() }
+    }
+    out.leaf = leaf_of(s, ty)
+    out
+}
+
+priv fn leaf_of(s: std.meta.Schema, ty: std.meta.Ty) -> Leaf {
+    match std.meta.ty_node(s, ty) {
+        .Str => .Text,
+        .Scalar { kind } => match kind {
+            .U8 => .Whole { low: 0, high: 255 },
+            .U16 => .Whole { low: 0, high: 65535 },
+            .U32 => .Whole { low: 0, high: 4294967295 },
+            .U64 => .Whole { low: 0, high: std.i64.MAX },
+            .I8 => .Whole { low: -128, high: 127 },
+            .I16 => .Whole { low: -32768, high: 32767 },
+            .I32 => .Whole { low: -2147483648, high: 2147483647 },
+            .I64 => .Whole { low: std.i64.MIN, high: std.i64.MAX },
+            .F64 => .Decimal,
+            _ => .Other,
+        },
+        _ => .Other,
+    }
+}
+
+/// The rules of one field, once they are known to make sense together.
+priv struct Given { has: u64, nums: Vec<i64>, not_null: bool, example: str, pattern: str }
+
+const NUMBERS: [str; 6] = ["min", "max", "min_len", "max_len", "min_items", "max_items"]
+
+priv fn given(s: std.meta.Schema, f: std.meta.Field) -> Given fails { std.meta.Refused } {
+    let k = facts(s, f)
+    let out = Given { has: 0, nums: [], not_null: std.meta.attr_bool(f.attrs, "not_null")?, example: std.meta.attr_str(f.attrs, "example", "")?, pattern: std.meta.attr_str(f.attrs, "pattern", "")? }
+    for i in 0..6 {
+        if std.meta.has_attr(f.attrs, NUMBERS[i])? { out.has |= 1 << i }
+        out.nums.push(std.meta.attr_int(f.attrs, NUMBERS[i], 0)?)
+    }
+    if std.meta.attr_bool(f.attrs, "open")? { fail no(f.name, "`open` belongs on the struct") }
+    if !(f.default is .Required) { fail no(f.name, "a field with a default isn't supported yet: use an `Option` and fill it in afterwards") }
+    let about_text = out.has & 12 != 0 || !out.pattern.is_empty()
+    if out.has & 3 != 0 && !(k.leaf is .Whole { .. } || k.leaf is .Decimal) { fail no(f.name, "`min` and `max` are about a number: a text has `min_len` and `max_len`, a list `min_items` and `max_items`") }
+    if about_text && !(k.leaf is .Text) { fail no(f.name, "`min_len`, `max_len` and `pattern` are about a text: a number has `min` and `max`, a list `min_items` and `max_items`") }
+    if out.has & 48 != 0 && k.lists == 0 { fail no(f.name, "`min_items` and `max_items` are about a list") }
+    if out.not_null && !k.optional { fail no(f.name, "`not_null` is about an `Option`") }
+    if !out.example.is_empty() && k.leaf is .Other { fail no(f.name, "`example` is about a text or a number") }
+    for i in [0u64, 2, 4] {
+        if out.has >> i & 3 == 3 && out.nums[i] > out.nums[i + 1] { fail no(f.name, "`${NUMBERS[i]}: ${out.nums[i]}` is more than `${NUMBERS[i + 1]}: ${out.nums[i + 1]}`, so no value would fit") }
+    }
+    if k.leaf is .Whole { low, high } {
+        for i in 0..2 { if out.has >> i & 1 == 1 && (out.nums[i] < low || out.nums[i] > high) { fail no(f.name, "the type can't hold `${NUMBERS[i]}: ${out.nums[i]}`") } }
+        let least = if out.has & 1 != 0 { out.nums[0] } else { low }
+        let most = if out.has & 2 != 0 { out.nums[1] } else { high }
+        if k.own.has & 1 != 0 { least = std.num.max<i64>(least, k.own.low) }
+        if k.own.has & 2 != 0 { most = std.num.min<i64>(most, k.own.high) }
+        if k.own.has & 1 != 0 { out.has |= 1; out.nums[0] = least }
+        if k.own.has & 2 != 0 { out.has |= 2; out.nums[1] = most }
+        if least > most { fail no(f.name, "its rules and those of its type leave no number") }
+        if !out.example.is_empty() {
+            let n = std.num.parse_i64(out.example) catch { _ => fail no(f.name, "`example: \"${out.example}\"` is no whole number") }
+            if n < least || n > most { fail no(f.name, "`example: \"${out.example}\"` breaks the rules beside it") }
+        }
+    }
+    if k.leaf is .Decimal && !out.example.is_empty() {
+        let n = std.num.parse_f64(out.example) catch { _ => fail no(f.name, "`example: \"${out.example}\"` is no number") }
+        if (out.has & 1 != 0 && n < out.nums[0].to_f64()) || (out.has & 2 != 0 && n > out.nums[1].to_f64()) { fail no(f.name, "`example: \"${out.example}\"` breaks the rules beside it") }
+    }
+    if !out.pattern.is_empty() {
+        let m = regex.Matcher.compile(out.pattern, regex.CompileOptions {}) catch { _ => fail no(f.name, "`${out.pattern}` is no regular expression that Blood's `regex` knows") }
+        if out.example.is_empty() { fail no(f.name, "a `pattern` needs an `example: \"..\"` beside it, because no test data can be drawn from a pattern") }
+        if !m.is_match_bytes_at(out.example, 0) { fail no(f.name, "`example: \"${out.example}\"` doesn't match the pattern") }
+    }
+    if k.leaf is .Text && !out.example.is_empty() {
+        let n = length(out.example).to_i64()
+        if (out.has & 4 != 0 && n < out.nums[2]) || (out.has & 8 != 0 && n > out.nums[3]) { fail no(f.name, "`example: \"${out.example}\"` breaks the rules beside it") }
+    }
+    if !k.unreadable.is_empty() && out.has & 15 == 0 && out.pattern.is_empty() && out.example.is_empty() {
+        fail no(f.name, "the rule of `${k.unreadable}` is more than a least and a greatest whole number, so it can't go into the schema by itself: say here what a reader has to know, as in `@ruled.Rules(min_len: 1)`, or give an `example`")
+    }
+    out
+}
+
+/// `ty` without the rules inside it.
+priv fn plain_ty(mut b: std.meta.Builder, s: std.meta.Schema, ty: std.meta.Ty) -> std.meta.Ty {
+    if !has_rule(s, ty) { return ty }
+    if own_rule(s, ty) is .Some((_, r)) { return r.base }
+    let .Named { def, args } = std.meta.ty_node(s, ty) else { return ty }
+    let inner: Vec<std.meta.Ty> = [plain_ty(mut b, s, a) for a in args]
+    std.meta.push_ty(mut b, .Named { def, args: inner })
+}
+
+priv fn option_ty(mut b: std.meta.Builder, s: std.meta.Schema, ty: std.meta.Ty) -> std.meta.Ty fails { std.meta.Refused } {
+    let opt = std.meta.declared_use(s, "std.Option")?
+    std.meta.push_ty(mut b, .Named { def: opt, args: [ty] })
+}
+
+/// Whether the plain value gets its rules, or the other way round.
+@derive(Eq, Copy)
+priv enum Way { Raise, Lower }
+
+/// What a conversion needs to know: the way it goes, the reader that takes broken rules, and the field for a message.
+@derive(Copy)
+priv struct Course { way: Way, reader: std.meta.Expr }
+
+/// Turns the local `from` into the type `ty`, or back into its plain type, as an `Option` that is `None` once a rule is
+/// broken. `depth` keeps the names of the locals apart.
+priv fn convert(mut b: std.meta.Builder, s: std.meta.Schema, c: Course, field: str, from: std.meta.Expr, ty: std.meta.Ty, depth: u64) -> std.meta.Expr fails { std.meta.Refused } {
+    let opt = std.meta.declared_use(s, "std.Option")?
+    let r = c.reader
+    let below = plain_ty(mut b, s, ty)
+    if own_rule(s, ty) is .Some((def, rule)) {
+        if has_rule(s, rule.base) { fail no(field, "`${rule.name}` has a rule and stands on another type with a rule, which isn't supported yet") }
+        if c.way == .Lower {
+            let bare = std.meta.local(mut b, "ru_bare")
+            return std.meta.let_expr(mut b, "ru_bare", below, from, quote { ruled.internal.plain::<$(below)>(move $bare) })
+        }
+        let holds = std.meta.holds(mut b, rule, from)
+        let kept = std.meta.refined_value(mut b, def, from)
+        let name = std.meta.str_lit(mut b, rule.name)
+        return quote { if $holds { $opt.Some { value: $kept } } else { ruled.internal.broke($name, mut $r); ruled.internal.nothing::<$(ty)>() } }
+    }
+    let (source, target) = if c.way == .Raise { (below, ty) } else { (ty, below) }
+    match inside(s, ty) {
+        .List { item } => {
+            let plain_item = plain_ty(mut b, s, item)
+            let (item_in, item_out) = if c.way == .Raise { (plain_item, item) } else { (item, plain_item) }
+            let (n_src, n_out, n_len, n_at, n_x, n_got) = ("ru_src$depth", "ru_out$depth", "ru_len$depth", "ru_at$depth", "ru_x$depth", "ru_got$depth")
+            let (src, out, len, at) = (std.meta.local(mut b, n_src), std.meta.local(mut b, n_out), std.meta.local(mut b, n_len), std.meta.local(mut b, n_at))
+            let (x, got) = (std.meta.local(mut b, n_x), std.meta.local(mut b, n_got))
+            let one = convert(mut b, s, c, field, x, item, depth + 1)?
+            let (got_ty, count_ty) = (option_ty(mut b, s, item_out)?, std.meta.u64_ty(mut b))
+            let kept = std.meta.let_expr(mut b, n_got, got_ty, one, quote { ruled.internal.keep::<$(item_out)>(mut $out, move $got) })
+            let step = std.meta.let_expr(mut b, n_x, item_in, quote { ruled.internal.take::<$(item_in)>(mut $src) }, kept)
+            let walk = quote {
+                while $at < $len { ruled.internal.enter_item($at, mut $r); $step; ruled.internal.back(mut $r); $at = $at + 1; };
+                ruled.internal.complete::<$(item_out)>(move $out, $len)
+            }
+            let zero = std.meta.u64_lit(mut b, 0)
+            let with_at = std.meta.let_expr(mut b, n_at, count_ty, zero, walk)
+            let with_len = std.meta.let_expr(mut b, n_len, count_ty, quote { ruled.internal.size::<$(item_in)>($src) }, with_at)
+            let with_out = std.meta.let_expr(mut b, n_out, target, quote { ruled.internal.empty::<$(item_out)>() }, with_len)
+            std.meta.let_expr(mut b, n_src, source, quote { ruled.internal.turned::<$(item_in)>(move $from) }, with_out)
+        },
+        .Maybe { item } => {
+            let plain_item = plain_ty(mut b, s, item)
+            let (item_in, item_out) = if c.way == .Raise { (plain_item, item) } else { (item, plain_item) }
+            let name = "ru_x$depth"
+            let x = std.meta.local(mut b, name)
+            let one = convert(mut b, s, c, field, x, item, depth + 1)?
+            let some = std.meta.let_expr(mut b, name, item_in, quote { ruled.internal.got::<$(item_in)>(move $from) }, quote { ruled.internal.around::<$(item_out)>($one) })
+            let none = quote { $opt.Some { value: ruled.internal.nothing::<$(item_out)>() } }
+            quote { if ruled.internal.is_some::<$(item_in)>($from) { $some } else { $none } }
+        },
+        .Nothing => fail no(field, "a type with a rule can stand alone, in a `Vec` or in an `Option`, and not yet in anything else"),
+    }
+}
+
+/// `value` as another type, once it is a local of the type `from_ty`.
+priv fn converted(mut b: std.meta.Builder, s: std.meta.Schema, c: Course, field: str, value: std.meta.Expr, from_ty: std.meta.Ty, ty: std.meta.Ty) -> std.meta.Expr fails { std.meta.Refused } {
+    let from = std.meta.local(mut b, "ru_from")
+    let body = convert(mut b, s, c, field, from, ty, 0)?
+    std.meta.let_expr(mut b, "ru_from", from_ty, value, body)
+}
+
+/// Draws a field whose type has a rule inside. A rule that the derive couldn't read may refuse a value, so this repeats.
+priv fn draw_ruled(mut b: std.meta.Builder, s: std.meta.Schema, field: str, limits: std.meta.Expr, ty: std.meta.Ty) -> std.meta.Expr fails { std.meta.Refused } {
+    let tape = std.meta.param(mut b, 1)
+    let (got, tries, r) = (std.meta.local(mut b, "ru_got"), std.meta.local(mut b, "ru_tries"), std.meta.local(mut b, "ru_r"))
+    let below = plain_ty(mut b, s, ty)
+    let value = quote { ruled.internal.draw_one::<$(below)>(ruled.internal.attempt($limits, $tries), mut $tape) }
+    let one = converted(mut b, s, Course { way: .Raise, reader: r }, field, value, below, ty)?
+    let repeat = quote { while ruled.internal.is_none::<$(ty)>($got) { $got = $one; $tries = $tries + 1; }; ruled.internal.got::<$(ty)>(move $got) }
+    let (reader_ty, count_ty, got_ty) = (std.meta.named_ty(mut b, std.meta.declared_use(s, "ruled.Reader")?), std.meta.u64_ty(mut b), option_ty(mut b, s, ty)?)
+    let zero = std.meta.u64_lit(mut b, 0)
+    let with_reader = std.meta.let_expr(mut b, "ru_r", reader_ty, quote { ruled.internal.reader() }, repeat)
+    let with_tries = std.meta.let_expr(mut b, "ru_tries", count_ty, zero, with_reader)
+    std.meta.let_expr(mut b, "ru_got", got_ty, quote { ruled.internal.nothing::<$(ty)>() }, with_tries)
+}
+
+/// The rules of a field as an expression. `pattern` is the number that the pattern has in this type.
+priv fn limits_of(mut b: std.meta.Builder, g: Given, pattern: u64) -> std.meta.Expr {
+    let has = std.meta.u64_lit(mut b, g.has)
+    let min = std.meta.push_expr(mut b, .LitI64 { value: g.nums[0] })
+    let max = std.meta.push_expr(mut b, .LitI64 { value: g.nums[1] })
+    let (min_len, max_len) = (std.meta.u64_lit(mut b, g.nums[2].to_u64()), std.meta.u64_lit(mut b, g.nums[3].to_u64()))
+    let (min_items, max_items) = (std.meta.u64_lit(mut b, g.nums[4].to_u64()), std.meta.u64_lit(mut b, g.nums[5].to_u64()))
+    let not_null = std.meta.bool_lit(mut b, g.not_null)
+    let example = std.meta.str_lit(mut b, g.example)
+    let made = quote { ruled.internal.limits($has, $min, $max, $min_len, $max_len, $min_items, $max_items, $not_null, $example) }
+    if g.pattern.is_empty() { return made }
+    let text = std.meta.str_lit(mut b, g.pattern)
+    let at = std.meta.u64_lit(mut b, pattern)
+    let tries = std.meta.push_expr(mut b, .Def { target: std.meta.emitted_def(1) })
+    quote { ruled.internal.matching($made, $text, $at, $tries) }
+}
+
+/// The constant with the matchers of a type, and the function that tries one. Both stand first among what the derive
+/// writes. Blood wants each output of a derive for every type, so a type without a pattern gets an empty pair.
+priv fn matchers(mut b: std.meta.Builder, s: std.meta.Schema, target: str, patterns: Vec<str>) -> Vec<std.meta.Item> fails { std.meta.Refused } {
+    let u64_ty = std.meta.u64_ty(mut b)
+    let str_ty = std.meta.push_ty(mut b, .Str)
+    let bool_ty = std.meta.push_ty(mut b, .Bool)
+    let (p0, p1) = (std.meta.param(mut b, 0), std.meta.param(mut b, 1))
+    let (ty, value, body) = if patterns.is_empty() {
+        (u64_ty, std.meta.u64_lit(mut b, 0), std.meta.bool_lit(mut b, false))
+    } else {
+        let one = std.meta.named_ty(mut b, std.meta.declared_use(s, "regex.Matcher")?)
+        let vec = std.meta.declared_use(s, "std.Vec")?
+        let all = std.meta.push_ty(mut b, .Named { def: vec, args: [one] })
+        let texts: Vec<std.meta.Expr> = [std.meta.str_lit(mut b, p) for p in patterns]
+        let made = std.meta.push_expr(mut b, .Def { target: std.meta.emitted_def(0) })
+        (all, quote { ruled.internal.matchers([..$texts]) }, quote { ruled.internal.matches($made, $p0, $p1) })
+    }
+    let params = [
+        std.meta.ParamSig { name: "at", ty: u64_ty, convention: .Read, attrs: [], refined: .None },
+        std.meta.ParamSig { name: "s", ty: str_ty, convention: .Read, attrs: [], refined: .None },
+    ]
+    [
+        .Const { name: "${target}_RULED", ty, value },
+        .Fn { name: "$target.ruled_match", params: params.to_vec(), return_type: bool_ty, needs: [], overflow: .Default, body },
+    ]
+}
+
+priv fn wire_name(attrs: Vec<std.meta.AttrArg>, name: str, mut used: Vec<str>) -> str fails { std.meta.Refused } {
+    let given = std.meta.attr_str(attrs, "rename", "")?
+    let out = if given.is_empty() { name.clone() } else { given }
+    if used.contains(out) { fail no(name, "another one is called `$out` in JSON too") }
+    used.push(out.clone())
+    out
+}
+
+/// The bodies of the functions that differ from type to type.
+priv struct Bodies { read: std.meta.Expr, describe: std.meta.Expr, draw: std.meta.Expr, write: std.meta.Expr }
+
+priv fn of_struct(mut b: std.meta.Builder, s: std.meta.Schema, mut patterns: Vec<str>, info: std.meta.DefInfo, fields: Vec<std.meta.Field>) -> Bodies fails { std.meta.Refused } {
+    let open = std.meta.bool_lit(mut b, std.meta.attr_bool(std.meta.def_attrs(s, s.target), "open")?)
+    let (p0, p1, p2) = (std.meta.param(mut b, 0), std.meta.param(mut b, 1), std.meta.param(mut b, 2))
+    let used: Vec<str> = []
+    let known: Vec<std.meta.Expr> = []
+    let required: Vec<std.meta.Expr> = []
+    let reads: Vec<std.meta.Step> = []
+    let made: Vec<std.meta.FieldInit> = []
+    let drawn: Vec<std.meta.FieldInit> = []
+    let props: Vec<std.meta.Expr> = []
+    let puts: Vec<std.meta.Expr> = []
+    let o = std.meta.local(mut b, "ru_o")
+    let n = std.meta.local(mut b, "ru_n")
+    for i in 0..fields.len() {
+        let f = fields[i]
+        let g = given(s, f)?
+        let key = std.meta.str_lit(mut b, wire_name(f.attrs, f.name, mut used)?)
+        known.push(key)
+        let at = patterns.len()
+        if !g.pattern.is_empty() { patterns.push(g.pattern.clone()) }
+        let (l1, l2, l3) = (limits_of(mut b, g, at), limits_of(mut b, g, at), limits_of(mut b, g, at))
+        // The field's type, and the same without rules, which is what gets read, described, drawn and written.
+        let ty = f.ty
+        let ruled_inside = has_rule(s, ty)
+        let below = plain_ty(mut b, s, ty)
+        // What the plain `Option` holds, when the field is one.
+        let maybe: Option<std.meta.Ty> = if inside(s, ty) is .Maybe { item } { .Some(plain_ty(mut b, s, item)) } else { .None }
+        let got = if maybe is .Some(item) {
+            quote { ruled.internal.option::<$(item)>($p0, $key, $l1, mut $p2) }
+        } else {
+            required.push(key)
+            quote { ruled.internal.field::<$(below)>($p0, $key, $l1, mut $p2) }
+        }
+        let slot = "ru_$i"
+        reads.push(.Let { name: slot.clone(), ty: option_ty(mut b, s, below)?, value: got })
+        if ruled_inside {
+            let plain = std.meta.local(mut b, slot)
+            slot = "ru_r$i"
+            let kept = converted(mut b, s, Course { way: .Raise, reader: p2 }, f.name, quote { ruled.internal.got::<$(below)>(move $plain) }, below, ty)?
+            let raised = quote { if ruled.internal.is_some::<$(below)>($plain) { $kept } else { ruled.internal.nothing::<$(ty)>() } }
+            reads.push(.Do { expr: quote { ruled.internal.enter_key($key, mut $p2) } })
+            reads.push(.Let { name: slot.clone(), ty: option_ty(mut b, s, ty)?, value: raised })
+            reads.push(.Do { expr: quote { ruled.internal.back(mut $p2) } })
+        }
+        let here = std.meta.local(mut b, slot)
+        made.push(std.meta.FieldInit { name: f.name.clone(), value: quote { ruled.internal.need::<$(ty)>(move $here)? } })
+        drawn.push(std.meta.FieldInit { name: f.name.clone(), value: if ruled_inside { draw_ruled(mut b, s, f.name, l3, ty)? } else { quote { ruled.internal.draw_one::<$(ty)>($l3, mut $p1) } } })
+        let doc = std.meta.str_lit(mut b, f.doc)
+        props.push(quote { ruled.internal.prop(mut $o, $key, $doc, ruled.internal.describe_one::<$(below)>($l2, mut $p1)) })
+        let value = quote { $p0.$(f.name) }
+        if ruled_inside {
+            // Lowering breaks no rule, so nothing reaches this reader.
+            let r = std.meta.local(mut b, "ru_r")
+            let lowered = converted(mut b, s, Course { way: .Lower, reader: r }, f.name, quote { ruled.internal.copy::<$(ty)>($value) }, ty, ty)?
+            let reader_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "ruled.Reader")?)
+            value = std.meta.let_expr(mut b, "ru_r", reader_ty, quote { ruled.internal.reader() }, quote { ruled.internal.got::<$(below)>($lowered) })
+        }
+        puts.push(if g.not_null && maybe is .Some(item) {
+            quote { ruled.internal.put_some::<$(item)>($key, $value, mut $n, mut $p1, mut $p2) }
+        } else {
+            quote { ruled.internal.put::<$(below)>($key, $value, mut $n, mut $p1, mut $p2) }
+        })
+    }
+    let record = std.meta.quote_record(mut b, s.target, made)
+    let fields_read = std.meta.seq(mut b, reads, record)
+    let read = quote {
+        if !ruled.internal.keys($p0, [..$known], $open, mut $p2) { fail ruled.Stop {} };
+        $fields_read
+    }
+    let name = std.meta.str_lit(mut b, info.path)
+    let doc = std.meta.str_lit(mut b, info.doc)
+    let object_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "std.json.ObjectBuilder")?)
+    let props_done = std.meta.block_tail(mut b, props, quote { ruled.internal.leave($name, ruled.internal.finished(move $o), [..$required], $open, $doc, mut $p1) })
+    let described = std.meta.let_expr(mut b, "ru_o", object_ty, quote { std.json.object() }, props_done)
+    let describe = quote { if ruled.internal.enter($name, mut $p1) { $described } else { ruled.internal.ref_to($name) } }
+    let zero = std.meta.u64_lit(mut b, 0)
+    let count_ty = std.meta.u64_ty(mut b)
+    puts.push(quote { ruled.internal.put_end($n, mut $p1, mut $p2) })
+    let put_all = std.meta.block_stmts(mut b, puts)
+    let write = std.meta.let_expr(mut b, "ru_n", count_ty, zero, put_all)
+    let value = std.meta.quote_record(mut b, s.target, drawn)
+    let draw = quote { std.Tape.step_in(mut $p1); ruled.internal.drawn($value, mut $p1) }
+    Bodies { read, describe, draw, write }
+}
+
+priv fn of_enum(mut b: std.meta.Builder, s: std.meta.Schema, info: std.meta.DefInfo, variants: Vec<std.meta.Variant>) -> Bodies fails { std.meta.Refused } {
+    if variants.is_empty() { fail no("", "an enum without variants has no value") }
+    let (p0, p1, p2) = (std.meta.param(mut b, 0), std.meta.param(mut b, 1), std.meta.param(mut b, 2))
+    let used: Vec<str> = []
+    let names: Vec<std.meta.Expr> = []
+    let by_number: Vec<std.meta.MatchArm> = []
+    let writes: Vec<std.meta.MatchArm> = []
+    for i in 0..variants.len() {
+        let v = variants[i]
+        if v.fields.len() > 0 { fail no(v.name, "a variant with fields isn't supported yet") }
+        let name = std.meta.str_lit(mut b, wire_name(v.attrs, v.name, mut used)?)
+        names.push(name)
+        let unit = std.meta.enum_unit(mut b, s.target, v.name)
+        let number = if i + 1 == variants.len() { std.meta.wild_pat(mut b) } else { std.meta.push_pat(mut b, .Lit { lit: .U64 { value: i } }) }
+        by_number.push(std.meta.arm(mut b, number, unit))
+        let is = std.meta.push_pat(mut b, .Variant { ty: s.target, variant: v.name.clone(), fields: [] })
+        writes.push(std.meta.arm(mut b, is, quote { ruled.internal.put_name($name, mut $p1, mut $p2) }))
+    }
+    let count = std.meta.u64_lit(mut b, variants.len())
+    let doc = std.meta.str_lit(mut b, info.doc)
+    let picked = quote { ruled.internal.pick($p0, [..$names], mut $p2)? }
+    let drawn = quote { std.Tape.pick(mut $p1, $count) }
+    Bodies {
+        read: std.meta.match_expr(mut b, picked, by_number),
+        describe: quote { ruled.internal.choice([..$names], $doc) },
+        draw: std.meta.match_expr(mut b, drawn, by_number),
+        write: std.meta.match_expr(mut b, p0, writes),
+    }
+}
+
+priv fn build(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    std.meta.check_target_non_linear(s)?
+    std.meta.check_target_non_generic(s, "ruled.Rules")?
+    let b = std.meta.builder(s)
+    let info = std.meta.def_info(s, s.target)
+    let me = std.meta.named_ty(mut b, s.target)
+    let patterns: Vec<str> = []
+    let made = match info.shape {
+        .Struct { fields, .. } => of_struct(mut b, s, mut patterns, info, fields)?,
+        .Enum { variants, .. } => of_enum(mut b, s, info, variants)?,
+        _ => fail no("", "`ruled.Rules` works on a struct or an enum"),
+    }
+    let (p0, p1, p2) = (std.meta.param(mut b, 0), std.meta.param(mut b, 1), std.meta.param(mut b, 2))
+    let zero = std.meta.u64_lit(mut b, 0)
+    let name = std.meta.str_lit(mut b, info.path)
+    let items = matchers(mut b, s, info.name, patterns)?
+    items.push(.Impl { trait_def: s.trait_def, self_type: me, fns: [
+        std.meta.ImplFn { name: "read", overflow: .Default, body: made.read },
+        std.meta.ImplFn { name: "describe", overflow: .Default, body: made.describe },
+        std.meta.ImplFn { name: "draw_within", overflow: .Default, body: made.draw },
+    ] })
+    items.push(.Impl { trait_def: std.meta.declared_use(s, "std.Json")?, self_type: me, fns: [
+        std.meta.ImplFn { name: "to_json", overflow: .Default, body: made.write },
+        std.meta.ImplFn { name: "from_json", overflow: .Default, body: quote { ruled.internal.from_wire::<$(me)>($p0, mut $p1, $zero)? } },
+        std.meta.ImplFn { name: "from_json_at", overflow: .Default, body: quote { ruled.internal.from_wire::<$(me)>($p0, mut $p1, $p2)? } },
+        std.meta.ImplFn { name: "absent", overflow: .Default, body: quote { ruled.internal.absent::<$(me)>()? } },
+    ] })
+    items.push(.Impl { trait_def: std.meta.declared_use(s, "std.JsonSchema")?, self_type: me, fns: [
+        std.meta.ImplFn { name: "json_schema", overflow: .Default, body: quote { ruled.internal.document::<$(me)>($name) } },
+    ] })
+    items.push(.Impl { trait_def: std.meta.declared_use(s, "std.Draw")?, self_type: me, fns: [
+        std.meta.ImplFn { name: "draw", overflow: .Default, body: quote { ruled.internal.draw_any::<$(me)>(mut $p0) } },
+    ] })
+    std.meta.items(b, items)
+}
+
+@budget(max_steps: 20_000_000)
+pub fn derive_rules(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { build(s)? } catch { std.meta.Refused { field, reason } => .Refuse { field, reason } }
+}

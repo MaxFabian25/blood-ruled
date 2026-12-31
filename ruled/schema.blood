@@ -1,0 +1,152 @@
+/// The JSON Schema, in the subset of draft 2020-12 that `std.JsonSchema` writes too.
+namespace ruled
+
+/// Follows the types that a schema goes through, so that one that contains itself ends in a `$$ref`.
+pub struct Describer {
+    /// The types around this place, outermost first.
+    pub around: Vec<str> = [],
+    /// The types that were met inside themselves.
+    pub looped: Vec<str> = [],
+    pub names: Vec<str> = [],
+    pub shapes: Vec<std.json.Value> = [],
+}
+
+priv fn words(s: str) -> std.json.Value { .Str { value: s.clone() } }
+priv fn number(n: i64) -> std.json.Value { .Number { value: std.json.Number { text: "$n" } } }
+priv fn count(n: u64) -> std.json.Value { .Number { value: std.json.Number { text: "$n" } } }
+
+priv fn listed(move xs: Vec<std.json.Value>) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for x in move xs { items.push(x) }
+    .List { items }
+}
+
+priv fn whole_shape(low: std.json.Value, high: std.json.Value, limits: Limits) -> std.json.Value {
+    let o = std.json.object()
+    o.push("type", words("integer"))
+    o.push("minimum", low)
+    o.push("maximum", high)
+    push_number_example(mut o, limits)
+    o.finish()
+}
+
+priv fn push_number_example(mut o: std.json.ObjectBuilder, limits: Limits) {
+    if !limits.example.is_empty() { o.push("examples", listed([.Number { value: std.json.Number { text: limits.example.clone() } }])) }
+}
+
+priv fn int_shape(lo: i64, hi: i64, limits: Limits) -> std.json.Value {
+    whole_shape(number(std.num.max<i64>(lo, limits.min ?? lo)), number(std.num.min<i64>(hi, limits.max ?? hi)), limits)
+}
+
+priv fn u64_shape(limits: Limits) -> std.json.Value {
+    let low = std.num.max<i64>(0, limits.min ?? 0)
+    whole_shape(number(low), if limits.max is .Some(m) { number(m) } else { count(std.u64.MAX) }, limits)
+}
+
+priv fn decimal_shape(limits: Limits) -> std.json.Value {
+    let o = std.json.object()
+    o.push("type", words("number"))
+    if limits.min is .Some(n) { o.push("minimum", number(n)) }
+    if limits.max is .Some(n) { o.push("maximum", number(n)) }
+    push_number_example(mut o, limits)
+    o.finish()
+}
+
+priv fn text_shape(limits: Limits) -> std.json.Value {
+    let o = std.json.object()
+    o.push("type", words("string"))
+    if limits.min_len is .Some(n) { o.push("minLength", count(n)) }
+    if limits.max_len is .Some(n) { o.push("maxLength", count(n)) }
+    if limits.pattern is .Some(p) { o.push("pattern", words(p.text)) }
+    if !limits.example.is_empty() { o.push("examples", listed([words(limits.example)])) }
+    o.finish()
+}
+
+priv fn list_shape(item: std.json.Value, limits: Limits) -> std.json.Value {
+    let o = std.json.object()
+    o.push("type", words("array"))
+    o.push("items", item)
+    if limits.min_items is .Some(n) { o.push("minItems", count(n)) }
+    if limits.max_items is .Some(n) { o.push("maxItems", count(n)) }
+    o.finish()
+}
+
+priv fn maybe_shape(some: std.json.Value, limits: Limits) -> std.json.Value {
+    if limits.not_null { return some.clone() }
+    let nothing = std.json.object()
+    nothing.push("type", words("null"))
+    let o = std.json.object()
+    o.push("anyOf", listed([some.clone(), nothing.finish()]))
+    o.finish()
+}
+
+/// Whether to describe the type `name` now. Inside itself it gets a `$$ref` instead.
+pub fn ruled.internal.enter(name: str, mut d: Describer) -> bool {
+    if d.names.contains(name) { return false }
+    if d.around.contains(name) {
+        if !d.looped.contains(name) { d.looped.push(name.clone()) }
+        return false
+    }
+    d.around.push(name.clone())
+    true
+}
+
+pub fn ruled.internal.ref_to(name: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("$$ref", words("#/$$defs/$name"))
+    o.finish()
+}
+
+pub fn ruled.internal.prop(mut o: std.json.ObjectBuilder, key: str, doc: str, shape: std.json.Value) { o.push(key, documented(shape, doc)) }
+
+priv fn documented(shape: std.json.Value, doc: str) -> std.json.Value {
+    let line = std.text.join([l.trim().clone() for l in doc.split("\n") if !l.trim().is_empty()], " ")
+    if line.is_empty() { return shape.clone() }
+    let .Object { keys, values } = shape else { return shape.clone() }
+    let o = std.json.object()
+    for i in 0..keys.len() { o.push(keys[i], values[i]) }
+    o.push("description", words(line))
+    o.finish()
+}
+
+/// Ends the description of the type `name`.
+pub fn ruled.internal.leave(name: str, props: std.json.Value, required: [str], open: bool, doc: str, mut d: Describer) -> std.json.Value {
+    let _ = d.around.pop() catch { _ => "" }
+    let o = std.json.object()
+    o.push("type", words("object"))
+    o.push("properties", props)
+    if required.len > 0 { o.push("required", listed([words(r) for r in required])) }
+    if !open { o.push("additionalProperties", .Bool { value: false }) }
+    let made = documented(o.finish(), doc)
+    if !d.looped.contains(name) { return made }
+    d.names.push(name.clone())
+    d.shapes.push(made)
+    ruled.internal.ref_to(name)
+}
+
+pub fn ruled.internal.choice(names: [str], doc: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("type", words("string"))
+    o.push("enum", listed([words(n) for n in names]))
+    documented(o.finish(), doc)
+}
+
+/// The whole schema. One with a `$$ref` gets an `$$id`, so that the reference still finds its target when `http.Api` or
+/// another type puts this schema into a larger one.
+pub fn ruled.internal.document<T: Rules>(name: str) -> std.json.Value {
+    let d = Describer {}
+    let top = T.describe(Limits {}, mut d)
+    if d.names.is_empty() { return top }
+    let .Object { keys, values } = top else { return top }
+    let o = std.json.object()
+    o.push("$$id", words(name))
+    for i in 0..keys.len() { o.push(keys[i], values[i]) }
+    let defs = std.json.object()
+    for i in 0..d.names.len() { defs.push(d.names[i], d.shapes[i]) }
+    o.push("$$defs", defs.finish())
+    o.finish()
+}
+
+pub fn ruled.internal.describe_one<T: Rules>(limits: Limits, mut d: Describer) -> std.json.Value { T.describe(limits, mut d) }
+
+pub fn ruled.internal.finished(move o: std.json.ObjectBuilder) -> std.json.Value { o.finish() }

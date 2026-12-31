@@ -1,0 +1,24 @@
+/// Writing, for `std.Json`.
+namespace ruled
+
+/// Writes the key of a field, and `{` or `,` before it. `count` is how many fields the object has so far.
+priv fn put_key(key: str, mut count: u64, mut out: [u8], mut at: u64) {
+    std.json.put(mut out, mut at, if count == 0 { "{" } else { "," })
+    std.json.put_str(mut out, mut at, key)
+    std.json.put(mut out, mut at, ":")
+    count += 1
+}
+
+pub fn ruled.internal.put<T: std.Json>(key: str, x: T, mut count: u64, mut out: [u8], mut at: u64) {
+    put_key(key, mut count, mut out, mut at)
+    std.Json.to_json<T>(x, mut out, mut at)
+}
+
+/// A field that is left out when it holds nothing.
+pub fn ruled.internal.put_some<T: std.Json>(key: str, x: Option<T>, mut count: u64, mut out: [u8], mut at: u64) {
+    if x is .Some(v) { ruled.internal.put<T>(key, v, mut count, mut out, mut at) }
+}
+
+pub fn ruled.internal.put_end(count: u64, mut out: [u8], mut at: u64) { std.json.put(mut out, mut at, if count == 0 { "{}" } else { "}" }) }
+
+pub fn ruled.internal.put_name(name: str, mut out: [u8], mut at: u64) { std.json.put_str(mut out, mut at, name) }

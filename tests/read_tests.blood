@@ -1,0 +1,118 @@
+/// Reading: what is let in, and what is said about the rest.
+namespace tests
+
+test "every mistake at once, each with its path" {
+    let text = r#"{"number":0,"restsOn":[5,10000,"x"],"options":[{"level":"loud","text":""}],"picked":null,"extra":1}"#
+    assert mistakes<Question>(text) == "extra: isn't a field here\nnumber: expected a number from 1 to 9999\nrestsOn[1]: expected a number from 1 to 9999\nrestsOn[2]: expected a number\noptions: expected 2 to 4 items, found 1\noptions[0].level: expected one of \"low\", \"High\"\noptions[0].text: expected 1 to 8 characters, found 0\npicked: expected one of \"low\", \"High\""
+}
+
+test "a good text is read" {
+    let q = ruled.decode<Question>(r#" {"options":[{"level":"low","text":"yes"},{"text":"no","level":"High"}],"restsOn":[1,9999],"number":7} "#)?
+    let n: u16 = q.number
+    let last: u16 = q.rests_on[1]
+    assert n == 7 && last == 9999 && q.options[1].level == .High && q.options[0].text == "yes"
+    assert q.picked is .None && q.note is .None
+}
+
+test "a field that isn't there, one that is there twice, and null" {
+    assert mistakes<Choice>("{\"text\":\"a\",\"text\":\"b\"}") == "text: is there more than once\nlevel: is missing"
+    assert mistakes<Choice>("{\"level\":null,\"text\":null}") == "level: expected one of \"low\", \"High\"\ntext: expected text"
+    assert mistakes<Choice>("[]") == "expected an object"
+    let options = "[{\"level\":\"low\",\"text\":\"a\"},{\"level\":\"low\",\"text\":\"b\"}]"
+    assert ruled.decode<Question>("{\"number\":1,\"restsOn\":[],\"options\":$options,\"note\":null}")?.note is .None
+    assert mistakes<Question>("{\"number\":1,\"restsOn\":[],\"options\":$options,\"note\":11}") == "note: expected a number from -128 to 10"
+}
+
+test "limits are inclusive, and characters count, not bytes" {
+    for good in ["ø", "12345678", "øøøøøøøø", "😀😀😀😀😀😀😀😀"] { assert mistakes<Choice>("{\"level\":\"low\",\"text\":\"$good\"}") == "none" }
+    assert mistakes<Choice>("{\"level\":\"low\",\"text\":\"123456789\"}") == "text: expected 1 to 8 characters, found 9"
+    assert mistakes<Choice>("{\"level\":\"low\",\"text\":\"øøøøøøøøø\"}") == "text: expected 1 to 8 characters, found 9"
+}
+
+test "the rules of types, wherever they stand" {
+    let good = r#"{"one":1,"grid":[[1,2],[],[9999]],"some":50,"some_list":[3],"list_of_some":[null,4],"even":[2,4],"name":"abcd"}"#
+    let r = ruled.decode<Ruled>(good)?
+    let at: u16 = r.grid[2][0]
+    let first: u16 = r.grid[0][0]
+    assert at == 9999 && first == 1 && r.grid.len() == 3 && r.grid[1].is_empty()
+    assert r.list_of_some.len() == 2 && r.list_of_some[0] is .None && r.list_of_some[1] is .Some(_)
+    let bad = r#"{"one":10000,"grid":[[1,0],[70000,2]],"some":51,"some_list":[0],"list_of_some":[null,0],"even":[2,3,5],"name":""}"#
+    let said = mistakes<Ruled>(bad)
+    assert said == "one: expected a number from 1 to 9999\ngrid[0][1]: expected a number from 1 to 9999\ngrid[1][0]: expected a number from 1 to 9999\nsome: expected a number from 1 to 50\nsome_list[0]: expected a number from 1 to 9999\nlist_of_some[1]: expected a number from 1 to 9999\neven[1]: breaks the rule of Even\neven[2]: breaks the rule of Even\nname: expected 1 to 4 characters, found 0"
+}
+
+test "an Option of a type with a rule may be left out" {
+    let r = ruled.decode<Ruled>(r#"{"one":1,"grid":[[]],"list_of_some":[],"even":[],"name":"a"}"#)?
+    assert r.some is .None && r.some_list is .None
+    assert std.json.encode(r) == r#"{"one":1,"grid":[[]],"some":null,"list_of_some":[],"even":[],"name":"a"}"#
+}
+
+test "patterns" {
+    assert mistakes<Loose>(r#"{"word":"abc","codes":["x1y"],"more":[1]}"#) == "none"
+    assert mistakes<Loose>(r#"{"word":"abcdeF","codes":["1","x"]}"#) == "word: expected at most 5 characters, found 6\nword: expected text that matches ^[a-z]+$$\ncodes[1]: expected text that matches [0-9]"
+}
+
+test "numbers at the edges of their types" {
+    let edge = r#"{"a":255,"b":65535,"c":4294967295,"d":18446744073709551615,"e":-128,"f":-32768,"g":-2147483648,"h":-9223372036854775808,"share":0.25,"yes":true}"#
+    let n = ruled.decode<Numbers>(edge)?
+    assert n.a == 255 && n.d == std.u64.MAX && n.h == std.i64.MIN && n.share == 0.25 && n.yes
+    let over = r#"{"a":256,"b":-1,"c":4294967296,"d":18446744073709551616,"e":-129,"f":1.5,"g":1e99,"h":9223372036854775808,"share":1.01,"yes":0}"#
+    assert mistakes<Numbers>(over) == "a: expected a number from 0 to 255\nb: expected a number from 0 to 65535\nc: expected a number from 0 to 4294967295\nd: expected a number of at least 0\ne: expected a number from -128 to 127\nf: expected a whole number\ng: expected a number from -2147483648 to 2147483647\nh: expected a number from -9223372036854775808 to 9223372036854775807\nshare: expected a number from 0 to 1\nyes: expected true or false"
+}
+
+test "5.0 is a whole number, as in JSON Schema" {
+    assert mistakes<Numbers>(r#"{"a":5.0,"b":5e0,"c":0,"d":7.0,"e":-0.0,"f":1,"g":1,"h":1,"share":1,"yes":false}"#) == "none"
+}
+
+test "text that isn't JSON" {
+    for bad in ["", "{", "{\"level\":\"low\",\"text\":\"a\"} x", "nul"] {
+        let r = try ruled.decode<Choice>(bad)
+        let .Err(e) = r else { assert false; return }
+        assert e.issues.len() == 1 && e.issues[0].problem is .NotJson { .. }
+    }
+    let deep = "[".repeat(100000)
+    assert (try ruled.decode<Node>("{\"name\":\"a\",\"children\":$deep")) is .Err(_)
+}
+
+test "a full list of mistakes stops the reading" {
+    let many = "0,".repeat(5000)
+    let text = "{\"number\":1,\"restsOn\":[${many}0],\"options\":[]}"
+    let r = try ruled.decode_with<Question>(text, ruled.Options { max_issues: 3 })
+    let .Err(e) = r else { assert false; return }
+    assert e.issues.len() == 3 && e.more
+    assert e.format().ends_with("restsOn[1]: expected a number from 1 to 9999\nand more")
+}
+
+test "a caller can skip unknown keys of an old text" {
+    let old = r#"{"level":"low","text":"a","gone":{"x":1}}"#
+    assert ruled.decode_with<Choice>(old, ruled.Options { skip_unknown: true })?.text == "a"
+    assert mistakes<Choice>(old) == "gone: isn't a field here"
+}
+
+test "a path tells a key with a dot from two keys" {
+    let i = ruled.Issue { path: [.Key { name: "a.b" }, .Index { at: 2 }, .Key { name: "c" }], problem: .Missing }
+    assert i.at() == "[\"a.b\"][2].c"
+}
+
+test "std.json enforces the rules, and names every mistake" {
+    let r = try std.json.decode<Vec<Choice>>(r#"[{"level":"low","text":"a"}, {"level":"x","text":""}]"#)
+    let .Err(e) = r else { assert false; return }
+    assert e.at == 28 && e.field is .Some(f) && f == "level"
+    assert e.expected == "level: expected one of \"low\", \"High\"; text: expected 1 to 8 characters, found 0"
+    assert std.json.decode<Vec<Choice>>(r#"[{"level":"low","text":"a"},{"level":"High","text":"b"}]"#)?.len() == 2
+}
+
+@derive(std.Json)
+struct Outer { inner: Choice, after: u8 }
+
+test "inside a type of std.Json" {
+    let o = std.json.decode<Outer>(r#"{ "inner" : {"level":"low","text":"a"} , "after" : 3 }"#)?
+    assert o.after == 3 && o.inner.text == "a"
+    assert (try std.json.decode<Outer>(r#"{"after":3}"#)) is .Err(_)
+}
+
+test "written JSON" {
+    let q = ruled.decode<Question>(r#"{"number":7,"restsOn":[2],"options":[{"level":"low","text":"\"ø\""},{"level":"High","text":"b"}]}"#)?
+    assert std.json.encode(q) == r#"{"number":7,"restsOn":[2],"options":[{"level":"low","text":"\"ø\""},{"level":"High","text":"b"}],"note":null}"#
+    assert std.json.encode(Empty {}) == "{}"
+}

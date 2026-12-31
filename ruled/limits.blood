@@ -1,0 +1,74 @@
+/// The limits of one field, and what carries them through a value. Everything here is for the derive.
+namespace ruled
+
+/// What one field allows. The derive makes it from `@ruled.Rules(..)`.
+pub struct Limits {
+    pub min: Option<i64> = .None,
+    pub max: Option<i64> = .None,
+    pub min_len: Option<u64> = .None,
+    pub max_len: Option<u64> = .None,
+    pub min_items: Option<u64> = .None,
+    pub max_items: Option<u64> = .None,
+    pub not_null: bool = false,
+    pub example: str = "",
+    /// Draw nothing but the example.
+    pub example_only: bool = false,
+    pub pattern: Option<Pattern> = .None,
+}
+
+/// A regular expression, and the function that tries it: `matches(at, text)` tries the pattern number `at` of a type. Its
+/// matchers are a constant, made while compiling, so a program without a pattern holds no code for one.
+pub struct Pattern { pub text: str, pub at: u64, pub matches: fn(u64, str) -> bool }
+
+/// Raised once the mistake stands in the list.
+pub struct Stop {}
+
+/// Collects the mistakes on the way through a value.
+pub struct Reader {
+    pub issues: Vec<Issue> = [],
+    pub path: Vec<Step> = [],
+    pub skip_unknown: bool = false,
+    pub room: u64 = 100,
+    pub more: bool = false,
+}
+
+pub fn Reader.report(mut r: Reader, move problem: Problem) {
+    if r.issues.len() >= r.room { r.more = true; return }
+    r.issues.push(Issue { path: r.path.clone(), problem })
+}
+
+/// `limits` for the items of a list, which has used up the limits on their number.
+priv fn of_items(limits: Limits) -> Limits { Limits { min_items: .None, max_items: .None, not_null: false, ..limits.clone() } }
+
+/// The limits that a derive read from the attributes. `has` says which numbers were given, one bit each.
+pub fn ruled.internal.limits(has: u64, min: i64, max: i64, min_len: u64, max_len: u64, min_items: u64, max_items: u64, not_null: bool, example: str) -> Limits {
+    Limits {
+        min: if has & 1 != 0 { .Some(min) } else { .None },
+        max: if has & 2 != 0 { .Some(max) } else { .None },
+        min_len: if has & 4 != 0 { .Some(min_len) } else { .None },
+        max_len: if has & 8 != 0 { .Some(max_len) } else { .None },
+        min_items: if has & 16 != 0 { .Some(min_items) } else { .None },
+        max_items: if has & 32 != 0 { .Some(max_items) } else { .None },
+        not_null,
+        example: example.clone(),
+    }
+}
+
+pub fn ruled.internal.matching(limits: Limits, text: str, at: u64, matches: fn(u64, str) -> bool) -> Limits {
+    Limits { pattern: .Some(Pattern { text: text.clone(), at, matches }), ..limits.clone() }
+}
+
+/// Ends the program. Only a mistake in this package, or an `example` that breaks the rule in its own type, leads here.
+priv fn give_up<T>() -> T from {} {
+    let none: Vec<T> = []
+    assert false
+    loop { return none.pop() catch { _ => continue } }
+}
+
+/// The matchers of a type's patterns. The derive has compiled each pattern once already, so none can fail here.
+pub fn ruled.internal.matchers(patterns: [str]) -> Vec<regex.Matcher> {
+    [regex.Matcher.compile(p, regex.CompileOptions {}) catch { _ => give_up<regex.Matcher>() } for p in patterns]
+}
+
+/// As in JSON Schema, a pattern may match anywhere in the text.
+pub fn ruled.internal.matches(all: Vec<regex.Matcher>, at: u64, s: str) -> bool { all[at].is_match_bytes_at(s, 0) }
