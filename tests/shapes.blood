@@ -3,6 +3,7 @@ namespace tests
 
 pub type Number = u16 where self >= 1 && self <= 9999
 pub type Even = u32 where self % 2 == 0
+pub type Below = u8 where self > 2 && self < 10
 pub type Name = str where self.len() >= 1
 
 /// How loud.
@@ -64,4 +65,11 @@ pub struct Empty {}
 /// The mistakes in `text`, as lines.
 pub fn mistakes<T: ruled.Rules>(text: str) -> str {
     try { let _ = ruled.decode<T>(text)?; "none" } catch { e => e.format() }
+}
+
+@derive(ruled.Rules)
+pub struct Edges {
+    @ruled.Rules(min: 5) pub big: u64,
+    pub below: Below,
+    @ruled.Rules(min_items: 3, max_items: 3, example: "2") pub evens: Vec<Even>,
 }

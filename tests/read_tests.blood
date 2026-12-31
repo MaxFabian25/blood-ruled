@@ -116,3 +116,10 @@ test "written JSON" {
     assert std.json.encode(q) == r#"{"number":7,"restsOn":[2],"options":[{"level":"low","text":"\"ø\""},{"level":"High","text":"b"}],"note":null}"#
     assert std.json.encode(Empty {}) == "{}"
 }
+
+test "the edges of u64 and of a rule with < and >" {
+    assert mistakes<Edges>(r#"{"big":5,"below":3,"evens":[2,2,2]}"#) == "none"
+    assert mistakes<Edges>(r#"{"big":18446744073709551615,"below":9,"evens":[2,2,2]}"#) == "none"
+    assert mistakes<Edges>(r#"{"big":4,"below":10,"evens":[2,2,2]}"#) == "big: expected a number of at least 5\nbelow: expected a number from 3 to 9"
+    assert mistakes<Edges>(r#"{"big":5,"below":2,"evens":[2,2,2]}"#) == "below: expected a number from 3 to 9"
+}

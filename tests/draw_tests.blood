@@ -24,3 +24,9 @@ test "the draws reach both ends" {
 }
 
 test "a tape of zeros ends" { let t = std.tape.zeros(); let r = std.Draw.draw<Ruled>(mut t); assert mistakes<Ruled>(std.json.encode(r)) == "none" }
+
+test "a list keeps its number of items when a rule refuses some of what is drawn" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let e = std.Draw.draw<Edges>(mut t)
+    assert e.evens.len() == 3 && mistakes<Edges>(std.json.encode(e)) == "none"
+}
