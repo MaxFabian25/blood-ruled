@@ -6,7 +6,7 @@ pub type Even = u32 where self % 2 == 0
 pub type Name = str where self.len() >= 1
 
 /// How loud.
-@derive(ruled.Rules, Eq, Show)
+@derive(ruled.Rules, Copy, Eq, Show)
 pub enum Level { @ruled.Rules(rename: "low") Low, High }
 
 @derive(ruled.Rules, Eq, Show)
@@ -35,7 +35,7 @@ pub struct Ruled {
     @ruled.Rules(not_null) pub some_list: Option<Vec<Number>>,
     pub list_of_some: Vec<Option<Number>>,
     @ruled.Rules(example: "2") pub even: Vec<Even>,
-    @ruled.Rules(min_len: 1, max_len: 4) pub name: Name,
+    @ruled.Rules(min_len: 1, max_len: 4, example: "ab") pub name: Name,
 }
 
 @derive(ruled.Rules, Eq, Show)
@@ -51,14 +51,14 @@ pub struct Loose {
     @ruled.Rules(pattern: "[0-9]", example: "a1") pub codes: Vec<str>,
 }
 
-@derive(ruled.Rules, Eq, Show)
+@derive(ruled.Rules, Copy, Eq, Show)
 pub struct Numbers {
     pub a: u8, pub b: u16, pub c: u32, pub d: u64, pub e: i8, pub f: i16, pub g: i32, pub h: i64,
     @ruled.Rules(min: 0, max: 1) pub share: f64,
     pub yes: bool,
 }
 
-@derive(ruled.Rules, Eq, Show)
+@derive(ruled.Rules, Copy, Eq, Show)
 pub struct Empty {}
 
 /// The mistakes in `text`, as lines.

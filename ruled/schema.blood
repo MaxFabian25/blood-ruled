@@ -111,7 +111,7 @@ priv fn documented(shape: std.json.Value, doc: str) -> std.json.Value {
 
 /// Ends the description of the type `name`.
 pub fn ruled.internal.leave(name: str, props: std.json.Value, required: [str], open: bool, doc: str, mut d: Describer) -> std.json.Value {
-    let _ = d.around.pop() catch { _ => "" }
+    let _ = ruled.internal.take<str>(mut d.around)
     let o = std.json.object()
     o.push("type", words("object"))
     o.push("properties", props)

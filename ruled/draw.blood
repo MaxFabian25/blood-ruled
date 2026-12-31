@@ -15,14 +15,14 @@ priv fn amount(min: Option<u64>, max: Option<u64>, usual: u64, mut tape: std.Tap
 
 /// A whole number, one time in four at the edge.
 priv fn draw_whole(lo: i64, hi: i64, limits: Limits, mut tape: std.Tape) -> i64 {
-    if limits.example_only { return std.num.parse_i64(limits.example) catch { _ => give_up<i64>() } }
+    if limits.example_only { return std.num.parse_i64(limits.example) catch { std.Malformed { .. } | std.Overflow { .. } => give_up<i64>() } }
     let low = std.num.max<i64>(lo, limits.min ?? lo)
     let high = std.num.min<i64>(hi, limits.max ?? hi)
     match tape.pick(8) { 6 => low, 7 => high, _ => tape.int_span(low, high) }
 }
 
 priv fn draw_decimal(limits: Limits, mut tape: std.Tape) -> f64 {
-    if limits.example_only { return std.num.parse_f64(limits.example) catch { _ => give_up<f64>() } }
+    if limits.example_only { return std.num.parse_f64(limits.example) catch { std.Malformed { .. } => give_up<f64>() } }
     let low = limits.min ?? (limits.max ?? 1000) - 1000
     let high = limits.max ?? low + 1000
     let whole = tape.int_span(low, high)

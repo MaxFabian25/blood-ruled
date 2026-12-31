@@ -88,6 +88,7 @@ pub struct Invalid {
 }
 
 /// How to read.
+@derive(Copy)
 pub struct Options {
     /// Skip a key that no field has, also where the type refuses it. For a text that an older program wrote.
     pub skip_unknown: bool = false,

@@ -128,7 +128,7 @@ pub fn ruled.internal.keys(node: std.json.DocNode, known: [str], open: bool, mut
 }
 
 pub fn Reader.enter(mut r: Reader, move step: Step) { r.path.push(step) }
-pub fn Reader.leave(mut r: Reader) { let _ = r.path.pop() catch { _ => Step.Index { at: 0 } } }
+pub fn Reader.leave(mut r: Reader) { let _ = ruled.internal.take<Step>(mut r.path) }
 
 priv fn report_at(key: str, move problem: Problem, mut r: Reader) {
     r.enter(.Key { name: key.clone() })

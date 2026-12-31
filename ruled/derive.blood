@@ -6,9 +6,11 @@ namespace ruled
 priv fn no(field: str, move reason: str) -> std.meta.Refused { std.meta.Refused { field: field.clone(), reason } }
 
 /// What a rule can be about, once lists and options are off.
+@derive(Copy)
 priv enum Leaf { Whole { low: i64, high: i64 }, Decimal, Text, Other }
 
 /// The bounds in the rule of a type, such as `self >= 1 && self < 100`.
+@derive(Copy)
 priv struct Bounds { has: u64 = 0, low: i64 = 0, high: i64 = 0 }
 
 priv fn number_in(word: str) -> Option<i64> {
@@ -16,7 +18,7 @@ priv fn number_in(word: str) -> Option<i64> {
     for kind in ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64"] {
         if digits.ends_with(kind) { digits = digits[0..digits.len() - kind.len()].clone(); break }
     }
-    .Some(std.num.parse_i64(digits) catch { _ => return .None })
+    .Some(std.num.parse_i64(digits) catch { std.Malformed { .. } | std.Overflow { .. } => return .None })
 }
 
 /// `None` when the rule says anything that isn't a bound. Blood gives an empty rule when it can't write one down (its
@@ -46,6 +48,7 @@ priv fn push_low(mut b: Bounds, n: i64) { if b.has & 1 == 0 || n > b.low { b.low
 priv fn push_high(mut b: Bounds, n: i64) { if b.has & 2 == 0 || n < b.high { b.high = n }; b.has |= 2 }
 
 /// The type inside a list or an `Option`.
+@derive(Copy)
 priv enum Inside { List { item: std.meta.Ty }, Maybe { item: std.meta.Ty }, Nothing }
 
 priv fn inside(s: std.meta.Schema, ty: std.meta.Ty) -> Inside {
@@ -163,8 +166,8 @@ priv fn given(s: std.meta.Schema, f: std.meta.Field) -> Given fails { std.meta.R
         let n = length(out.example).to_i64()
         if (out.has & 4 != 0 && n < out.nums[2]) || (out.has & 8 != 0 && n > out.nums[3]) { fail no(f.name, "`example: \"${out.example}\"` breaks the rules beside it") }
     }
-    if !k.unreadable.is_empty() && out.has & 15 == 0 && out.pattern.is_empty() && out.example.is_empty() {
-        fail no(f.name, "the rule of `${k.unreadable}` is more than a least and a greatest whole number, so it can't go into the schema by itself: say here what a reader has to know, as in `@ruled.Rules(min_len: 1)`, or give an `example`")
+    if !k.unreadable.is_empty() && out.example.is_empty() {
+        fail no(f.name, "the rule of `${k.unreadable}` is more than a least and a greatest whole number, so no test data can be drawn from it: give an `example` beside it, and say here what the schema should state, such as `min_len: 1`")
     }
     out
 }
@@ -319,6 +322,7 @@ priv fn wire_name(attrs: Vec<std.meta.AttrArg>, name: str, mut used: Vec<str>) -
 }
 
 /// The bodies of the functions that differ from type to type.
+@derive(Copy)
 priv struct Bodies { read: std.meta.Expr, describe: std.meta.Expr, draw: std.meta.Expr, write: std.meta.Expr }
 
 priv fn of_struct(mut b: std.meta.Builder, s: std.meta.Schema, mut patterns: Vec<str>, info: std.meta.DefInfo, fields: Vec<std.meta.Field>) -> Bodies fails { std.meta.Refused } {

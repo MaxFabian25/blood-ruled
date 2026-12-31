@@ -16,7 +16,7 @@ pub fn ruled.internal.turned<T>(move xs: Vec<T>) -> Vec<T> {
     out
 }
 
-pub fn ruled.internal.take<T>(mut xs: Vec<T>) -> T { xs.pop() catch { _ => give_up<T>() } }
+pub fn ruled.internal.take<T>(mut xs: Vec<T>) -> T { xs.pop() catch { std.NotFound { .. } => give_up<T>() } }
 pub fn ruled.internal.empty<T>() -> Vec<T> { [] }
 pub fn ruled.internal.size<T>(xs: Vec<T>) -> u64 { xs.len() }
 pub fn ruled.internal.keep<T>(mut xs: Vec<T>, move x: Option<T>) { if move x is .Some(v) { xs.push(v) } }

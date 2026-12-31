@@ -21,6 +21,7 @@ pub struct Limits {
 pub struct Pattern { pub text: str, pub at: u64, pub matches: fn(u64, str) -> bool }
 
 /// Raised once the mistake stands in the list.
+@derive(Copy)
 pub struct Stop {}
 
 /// Collects the mistakes on the way through a value.
@@ -62,12 +63,12 @@ pub fn ruled.internal.matching(limits: Limits, text: str, at: u64, matches: fn(u
 priv fn give_up<T>() -> T from {} {
     let none: Vec<T> = []
     assert false
-    loop { return none.pop() catch { _ => continue } }
+    loop { return none.pop() catch { std.NotFound { .. } => continue } }
 }
 
 /// The matchers of a type's patterns. The derive has compiled each pattern once already, so none can fail here.
 pub fn ruled.internal.matchers(patterns: [str]) -> Vec<regex.Matcher> {
-    [regex.Matcher.compile(p, regex.CompileOptions {}) catch { _ => give_up<regex.Matcher>() } for p in patterns]
+    [regex.Matcher.compile(p, regex.CompileOptions {}) catch { regex.Refused { .. } => give_up<regex.Matcher>() } for p in patterns]
 }
 
 /// As in JSON Schema, a pattern may match anywhere in the text.
