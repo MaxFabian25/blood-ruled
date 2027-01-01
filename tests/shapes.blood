@@ -169,8 +169,8 @@ pub struct HalfOpen { @ruled.Rules(min: 0) pub up: Option<f64>, @ruled.Rules(max
 
 @derive(ruled.Rules, Copy)
 pub struct Extremes {
-    @ruled.Rules(min: 9223372036854775807) pub high: f64,
-    @ruled.Rules(max: -9223372036854775808) pub low: f64,
+    @ruled.Rules(min: 9223372036854770000) pub high: f64,
+    @ruled.Rules(max: -9223372036854770000) pub low: f64,
     @ruled.Rules(example: "+07") pub plus: u8,
     @ruled.Rules(example: ".5") pub half: f64,
     @ruled.Rules(example: "18446744073709551615") pub most: Most,

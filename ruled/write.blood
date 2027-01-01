@@ -21,4 +21,10 @@ pub fn ruled.internal.put_some<T: std.Json>(key: str, x: Option<T>, mut count: u
 
 pub fn ruled.internal.put_end(count: u64, mut out: [u8], mut at: u64) { std.json.put(mut out, mut at, if count == 0 { "{}" } else { "}" }) }
 
+/// The start of a variant with fields, which is an object with the variant's name as its only key.
+pub fn ruled.internal.put_variant(name: str, mut out: [u8], mut at: u64) {
+    let none: u64 = 0
+    put_key(name, mut none, mut out, mut at)
+}
+
 pub fn ruled.internal.put_name(name: str, mut out: [u8], mut at: u64) { std.json.put_str(mut out, mut at, name) }

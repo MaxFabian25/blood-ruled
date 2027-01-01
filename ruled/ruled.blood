@@ -3,7 +3,7 @@
 /// - **reading** that enforces them, through [[ruled.decode]] and through `std.json` itself,
 /// - **every mistake at once,** each with its path,
 /// - **a JSON Schema** that states them, as `std.JsonSchema`,
-/// - **test data** that keeps to them, as `std.Draw`.
+/// - **test data** that keeps to them, as `std.Draw`, and that breaks exactly one, through [[ruled.draw_broken]].
 ///
 ///     @derive(ruled.Rules)
 ///     pub struct NewTodo {
@@ -26,16 +26,29 @@ pub struct Attrs {
     /// How many items a list has.
     pub min_items: u64 = 0,
     pub max_items: u64 = 0,
+    /// How many entries a map has.
+    pub min_entries: u64 = 0,
+    pub max_entries: u64 = 0,
+    /// The least and the greatest value of an `f64`, where a whole number won't do, such as `"0.5"`. Blood takes no number
+    /// with decimals in an attribute, so it is written as text.
+    pub min_decimal: str = "",
+    pub max_decimal: str = "",
+    /// The format of a text by its name in JSON Schema: `"date"`, `"date-time"`, `"email"`, `"uri"` or `"uuid"`.
+    pub format: str = "",
+    /// The mistake in your own words when `check` gives `false`, such as `"has to be a prime number"`. `check` itself names a
+    /// function from the value to a `bool`, as in `check: is_prime`.
+    pub says: str = "",
     /// A regular expression that has to match somewhere in the text. `^` and `$$` tie it to both ends.
     pub pattern: str = "",
     /// A value that keeps the rules, such as `"abc"` or `"8"`. It goes into the schema. Test data uses it where nothing
-    /// can be drawn from the rules, which is the case for a pattern.
+    /// can be drawn from the rules, which is the case for a pattern. Beside a `check` on a whole type, or on a field that is
+    /// neither a number nor a text, it is the value as JSON, such as `"{\"from\":1,\"to\":2}"`.
     pub example: str = "",
     /// The name in JSON of a field or a variant.
     pub rename: str = "",
     /// On an `Option`: the field may be left out, but may not be `null`.
     pub not_null: bool = false,
-    /// On the struct: a key that no field has is skipped. Without it, such a key is a mistake.
+    /// On the struct, or on a variant with fields: a key that no field has is skipped. Without it, such a key is a mistake.
     pub open: bool = false,
 }
 
@@ -58,20 +71,21 @@ pub enum Problem {
     Kind { expected: Kind },
     /// The number has decimals.
     NotWhole,
-    /// The number is outside these limits.
-    Range { min: Option<i64>, max: Option<i64> },
+    /// The number is outside these limits. Limits with decimals stand in `least` and `greatest`, and then not in the others.
+    Range { min: Option<i64>, max: Option<i64>, least: Option<f64> = .None, greatest: Option<f64> = .None },
     /// The number needs more than 64 bits, and the field sets no `max` that would say so.
     TooLarge,
     /// The text has too few or too many characters.
     Length { min: Option<u64>, max: Option<u64>, found: u64 },
-    /// The list has too few or too many items.
-    Items { min: Option<u64>, max: Option<u64>, found: u64 },
-    /// The text doesn't match this regular expression.
-    Pattern { pattern: str },
+    /// The list has too few or too many items, or the map too few or too many `entries`.
+    Items { min: Option<u64>, max: Option<u64>, found: u64, entries: bool = false },
+    /// The text doesn't match this regular expression. Where `format` isn't empty, the text doesn't have that format.
+    Pattern { pattern: str, format: str = "" },
     /// The text is none of these.
     Choice { names: Vec<str> },
-    /// The value breaks the rule in this type, as in `type Even = u32 where self % 2 == 0`.
-    Rule { name: str },
+    /// The value breaks the rule in this type, as in `type Even = u32 where self % 2 == 0`. Where `says` isn't empty, a `check`
+    /// refused the value of the field or the type `name`, and these are its own words.
+    Rule { name: str, says: str = "" },
 }
 
 @derive(Eq, Show, Copy)
@@ -133,6 +147,18 @@ priv fn between(min: Option<u64>, max: Option<u64>, unit: str) -> str {
     }
 }
 
+priv fn range_words(min: Option<str>, max: Option<str>) -> str {
+    match (min, max) {
+        (.Some(a), .Some(b)) => "expected a number from $a to $b",
+        (.Some(a), .None) => "expected a number of at least $a",
+        (.None, .Some(b)) => "expected a number of at most $b",
+        (.None, .None) => "expected another number",
+    }
+}
+
+priv fn whole_text(n: Option<i64>) -> Option<str> { if n is .Some(x) { .Some("$x") } else { .None } }
+priv fn decimal_text(n: Option<f64>) -> Option<str> { if n is .Some(x) { .Some(bare(x)) } else { .None } }
+
 /// What is wrong, in English and without the path, such as `expected 1 to 80 characters, found 0`.
 pub fn Issue.message(i: Issue) -> str {
     match i.problem {
@@ -148,18 +174,16 @@ pub fn Issue.message(i: Issue) -> str {
             .Object => "expected an object",
         },
         .NotWhole => "expected a whole number",
-        .Range { min, max } => match (min, max) {
-            (.Some(a), .Some(b)) => "expected a number from $a to $b",
-            (.Some(a), .None) => "expected a number of at least $a",
-            (.None, .Some(b)) => "expected a number of at most $b",
-            (.None, .None) => "expected another number",
+        .Range { min, max, least, greatest } => {
+            if least is .None && greatest is .None { return range_words(whole_text(min), whole_text(max)) }
+            range_words(decimal_text(least), decimal_text(greatest))
         },
         .TooLarge => "expected a number that fits in 64 bits",
         .Length { min, max, found } => "${between(min, max, "characters")}, found $found",
-        .Items { min, max, found } => "${between(min, max, "items")}, found $found",
-        .Pattern { pattern } => "expected text that matches $pattern",
+        .Items { min, max, found, entries } => "${between(min, max, if entries { "entries" } else { "items" })}, found $found",
+        .Pattern { pattern, format } => if format.is_empty() { "expected text that matches $pattern" } else { format_words(format) },
         .Choice { names } => "expected one of ${std.text.join([std.json.encode(n) for n in names], ", ")}",
-        .Rule { name } => "breaks the rule of $name",
+        .Rule { name, says } => if says.is_empty() { "breaks the rule of $name" } else { says.clone() },
     }
 }
 
@@ -193,17 +217,26 @@ pub fn decode_node<T: Rules>(node: std.json.DocNode, options: Options) -> T fail
     }
 }
 
-/// What a type with rules can do. Write `@derive(ruled.Rules)` in place of an `impl`. The three functions carry the limits
-/// of the field that holds the value, and are for the derive.
+/// What a type with rules can do. Write `@derive(ruled.Rules)` in place of an `impl`. The functions carry the limits of the
+/// field that holds the value, and are for the derive.
 @deriver(
     ruled.derive_rules,
     attrs: ruled.Attrs,
     outputs: [
         "default", "impl std.Json for {T}", "impl std.JsonSchema for {T}", "impl std.Draw for {T}",
-        "const {T}_RULED", "fn {T}.ruled_match",
+        "const {T}_RULED", "fn {T}.ruled_match", "const {T}_RULED_VALUES",
     ],
     uses: [
-        regex.Matcher, ruled.Reader, ruled.Stop, ruled.internal.absent, ruled.internal.around, ruled.internal.attempt,
+        regex.Matcher, ruled.Limits, ruled.Reader, ruled.Stop, ruled.internal.absent, ruled.internal.around,
+        ruled.internal.as_example, ruled.internal.attempt, ruled.internal.between, ruled.internal.default_text,
+        ruled.internal.denied, ruled.internal.either, ruled.internal.enter_entry, ruled.internal.example,
+        ruled.internal.fields, ruled.internal.fits, ruled.internal.formatted, ruled.internal.has, ruled.internal.inside,
+        ruled.internal.is_last, ruled.internal.joined, ruled.internal.keys_of, ruled.internal.never, ruled.internal.none,
+        ruled.internal.only_example, ruled.internal.proven, ruled.internal.proven_example, ruled.internal.put_variant,
+        ruled.internal.settled, ruled.internal.spoil_field, ruled.internal.spoil_fields, ruled.internal.spoil_variant,
+        ruled.internal.spoil_whole, ruled.internal.spoiled, ruled.internal.stays, ruled.internal.the_example,
+        ruled.internal.unharmed, ruled.internal.unread, ruled.internal.values_of, ruled.internal.variant, ruled.internal.which,
+        ruled.internal.with_default, ruled.internal.with_example, std.Tape, std.tape.zeros,
         ruled.internal.back, ruled.internal.broke, ruled.internal.choice, ruled.internal.complete, ruled.internal.copy,
         ruled.internal.describe_one, ruled.internal.document, ruled.internal.draw_any, ruled.internal.draw_one,
         ruled.internal.drawn, ruled.internal.empty, ruled.internal.enter, ruled.internal.enter_item,
@@ -221,4 +254,15 @@ pub trait Rules {
     fn read(node: std.json.DocNode, limits: Limits, mut r: Reader) -> Self from {} fails { Stop }
     fn describe(limits: Limits, mut d: Describer) -> std.json.Value
     fn draw_within(limits: Limits, mut tape: std.Tape) -> Self from {}
+    /// Puts something wrong into the value at `node`, for [[ruled.draw_broken]].
+    fn spoil(node: std.json.DocNode, limits: Limits, mut s: Spoiler, mut tape: std.Tape) {
+        let _ = (node, limits.room, tape.at)
+        s.target = s.path.clone()
+        s.text = "null"
+    }
+    /// The form of the function that `check:` names in an attribute. Nothing else uses it.
+    fn check(x: Self) -> bool {
+        let _ = x
+        true
+    }
 }

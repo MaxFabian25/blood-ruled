@@ -1,0 +1,82 @@
+/// Defaults: a field that may be left out, and what stands in its place then.
+namespace tests
+
+@derive(ruled.Rules)
+pub struct Server {
+    pub host: str,
+    @ruled.Rules(min: 1) pub count: u8 = 3,
+    @ruled.Rules(min_len: 1, max_len: 9) pub name: str = "main",
+    pub secure: bool = true,
+    pub offset: i32 = -7,
+    @ruled.Rules(min_decimal: "0.5") pub share: f64 = 0.75,
+    pub big: u64 = 18446744073709551615,
+    pub level: Level = .High,
+    pub port: Number = 80,
+    @ruled.Rules(max_items: 2) pub tags: Vec<str> = [],
+    pub ports: Vec<Number> = [1, 2],
+    @ruled.Rules(max: 9) pub note: Option<u8> = .Some(4),
+    @ruled.Rules(not_null) pub more: Option<u8> = .None,
+    pub words: Map<str, u8> = Map.new(),
+    pub inner: Limited = Limited { n: 2 },
+}
+
+@derive(ruled.Rules, Copy, Eq, Show)
+pub struct Limited { @ruled.Rules(max: 5) pub n: u8, @ruled.Rules(rename: "other") pub o: u8 = 1 }
+
+/// A type whose default holds the type itself.
+@derive(ruled.Rules, Eq, Show)
+pub struct Branch { @ruled.Rules(max: 3) pub v: u8 = 2, pub kids: Vec<Branch> = [], pub next: Option<Branch> = .None }
+
+test "what is left out gets its default" {
+    let s = ruled.decode<Server>(r#"{"host":"a"}"#)?
+    let port: u16 = s.port
+    assert std.json.encode(s) == std.json.encode(Server { host: "a" }) && s.count == 3 && s.name == "main" && port == 80 && s.note is .Some(n) && n == 4
+    assert ruled.decode<Limited>(r#"{"n":1,"other":5}"#)? == Limited { n: 1, o: 5 }
+    assert ruled.decode<Branch>("{}")? == Branch {}
+    assert std.json.decode<Limited>(r#"{"n":1}"#)? == Limited { n: 1 }
+}
+
+test "what is there counts, also null and a mistake" {
+    let s = ruled.decode<Server>(r#"{"host":"a","count":9,"secure":false,"note":null,"ports":[5],"more":1,"words":{"a":1},"level":"low","inner":{"n":0,"other":0}}"#)?
+    assert s.count == 9 && !s.secure && s.note is .None && s.ports.len() == 1 && s.more is .Some(_) && s.words.len() == 1 && s.level == .Low && s.inner.o == 0
+    let said = mistakes<Server>(r#"{"count":0,"name":"","share":0.4,"port":0,"tags":["a","b","c"],"ports":[1,0],"note":10,"more":null,"inner":{},"level":1}"#)
+    assert said == "host: is missing\ncount: expected a number from 1 to 255\nname: expected 1 to 9 characters, found 0\nshare: expected a number of at least 0.5\nlevel: expected one of \"low\", \"High\"\nport: expected a number from 1 to 9999\ntags: expected at most 2 items, found 3\nports[1]: expected a number from 1 to 9999\nnote: expected a number from 0 to 9\nmore: expected a number\ninner.n: is missing"
+    assert mistakes<Server>(r#"{"host":"a","count":null}"#) == "count: expected a number"
+}
+
+test "the schema states each default, and asks only for the rest" {
+    let s = Server.json_schema()
+    assert s.get("required")?.encode() == r#"["host"]"#
+    let p = s.get("properties")?
+    for (key, want) in [("count", "3"), ("name", "\"main\""), ("secure", "true"), ("offset", "-7"), ("share", "0.75"), ("big", "18446744073709551615"), ("level", "\"High\""), ("port", "80"), ("tags", "[]"), ("ports", "[1,2]"), ("note", "4"), ("words", "{}"), ("inner", "{\"n\":2,\"other\":1}")] {
+        assert p.get(key)?.get("default")?.encode() == want
+    }
+    // JSON has no value for an `Option` that may not be null and holds nothing.
+    assert (try p.get("more")?.get("default")) is .Err(_) && (try p.get("host")?.get("default")) is .Err(_)
+    assert p.get("count")?.encode() == r#"{"type":"integer","minimum":1,"maximum":255,"default":3}"#
+    let b = Branch.json_schema().get("$$defs")?.get("tests.Branch")?
+    assert (try b.get("required")) is .Err(_) && b.get("properties")?.get("kids")?.encode() == r##"{"type":"array","items":{"$ref":"#/$defs/tests.Branch"},"default":[]}"##
+}
+
+test "servers" (seed: u64, mut t: std.Tape) { let _ = seed; let s = std.Draw.draw<Server>(mut t); let text = std.json.encode(s); assert std.json.encode(ruled.decode<Server>(text)?) == text }
+test "branches" (seed: u64, mut t: std.Tape) { let _ = seed; let b = std.Draw.draw<Branch>(mut t); assert ruled.decode<Branch>(std.json.encode(b))? == b }
+
+test "a default comes up in test data, and so do other values" {
+    let (same, least, most) = (0u64, 0u64, 0u64)
+    for seed in 0..400 {
+        let t = std.tape.fresh(seed)
+        let s = std.Draw.draw<Server>(mut t)
+        if s.count == 3 { same += 1 }
+        if s.count == 1 { least += 1 }
+        if s.count == 255 { most += 1 }
+    }
+    assert same > 20 && same < 120 && least > 20 && most > 20
+}
+
+test "branches stay small" {
+    for seed in 0..40 {
+        let t = std.tape.fresh(seed)
+        let _ = std.Draw.draw<Branch>(mut t)
+        assert t.at < 20000
+    }
+}

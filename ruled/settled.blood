@@ -1,0 +1,28 @@
+/// What a type settles while compiling: its defaults as JSON, and that every default and every `example` beside a `check`
+/// keeps the rules. The derive calls these in a constant, so a value that breaks one ends the compiling and no program.
+namespace ruled
+
+/// A default as JSON, read back with the rules of its field. Empty for an `Option` with `not_null` that holds nothing,
+/// because JSON has no value for it. Any other default of such a field would come back where the program had left it out.
+pub fn ruled.internal.default_text<T: Rules + std.Json>(x: T, limits: Limits) -> str {
+    let json = std.json.encode<T>(x)
+    if limits.not_null {
+        assert json == "null"
+        return ""
+    }
+    let doc = std.json.Doc.parse(json) catch { std.json.Bad { .. } => return give_up<str>() }
+    let r = Reader {}
+    let read = ruled.internal.one<T>(doc.root(), limits, mut r)
+    assert read is .Some(_) && r.issues.is_empty()
+    json
+}
+
+pub fn ruled.internal.proven(holds: bool) { assert holds }
+pub fn ruled.internal.proven_example<T: Rules>(text: str) { let _ = ruled.internal.example<T>(text) }
+
+pub fn ruled.internal.none() -> Limits { Limits {} }
+
+/// Always `false`. A program that reads or draws a type holds a way to its constant that it never takes, so that the compiler
+/// works the constant out.
+pub fn ruled.internal.never(limits: Limits) -> bool { limits.room == 0 && limits.room > 0 }
+pub fn ruled.internal.settled(values: Vec<str>) { let _ = values }

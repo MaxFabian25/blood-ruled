@@ -1,0 +1,63 @@
+/// Limits with decimals.
+namespace tests
+
+@derive(ruled.Rules, Copy, Eq, Show)
+pub struct Shares {
+    @ruled.Rules(min_decimal: "0.1", max_decimal: "0.3") pub small: f64,
+    @ruled.Rules(min_decimal: "-2.5", max: 1) pub mixed: f64,
+    @ruled.Rules(max_decimal: "1e-3") pub below: f64,
+    @ruled.Rules(min_decimal: "-1.7976931348623157e308", max_decimal: "1.7976931348623157e308") pub any: f64,
+    @ruled.Rules(min_decimal: "0.25") pub up: Option<f64>,
+    @ruled.Rules(min_decimal: "0.5", max_decimal: "0.5") pub one: f64,
+    @ruled.Rules(min_decimal: "0.2", example: ".7") pub shown: f64,
+}
+
+test "both limits are let in, and the next number isn't" {
+    let good = r#"{"small":0.1,"mixed":1,"below":0.001,"any":1.7976931348623157e308,"up":0.25,"one":0.5,"shown":0.2}"#
+    assert mistakes<Shares>(good) == "none"
+    assert mistakes<Shares>(r#"{"small":0.3,"mixed":-2.5,"below":-9e99,"any":0,"up":null,"one":5e-1,"shown":2}"#) == "none"
+    let bad = r#"{"small":0.09999999999999999,"mixed":1.0000000000000002,"below":0.0010000000000000002,"any":1e999,"up":0.24999999999999997,"one":0.5000000000000001,"shown":0}"#
+    assert mistakes<Shares>(bad) == "small: expected a number from 0.1 to 0.3\nmixed: expected a number from -2.5 to 1\nbelow: expected a number of at most 0.001\nany: expected a number from -1.7976931348623157e+308 to 1.7976931348623157e+308\nup: expected a number of at least 0.25\none: expected a number from 0.5 to 0.5\nshown: expected a number of at least 0.2"
+}
+
+test "decimals in the schema" {
+    let p = Shares.json_schema().get("properties")?
+    assert p.get("small")?.encode() == r#"{"type":"number","minimum":0.1,"maximum":0.3}"#
+    assert p.get("mixed")?.encode() == r#"{"type":"number","minimum":-2.5,"maximum":1}"#
+    assert p.get("below")?.encode() == r#"{"type":"number","maximum":0.001}"#
+    assert p.get("shown")?.encode() == r#"{"type":"number","minimum":0.2,"examples":[0.7]}"#
+}
+
+test "shares" (seed: u64, mut t: std.Tape) { let _ = seed; let s = std.Draw.draw<Shares>(mut t); assert ruled.decode<Shares>(std.json.encode(s))? == s }
+
+test "drawn decimals reach both limits and all that lies between" {
+    let ends: Vec<u64> = Vec.filled(8, 0)
+    let parts: Vec<u64> = Vec.filled(8, 0)
+    for seed in 0..800 {
+        let t = std.tape.fresh(seed)
+        let s = std.Draw.draw<Shares>(mut t)
+        let all = [s.small == 0.1, s.small == 0.3, s.mixed == -2.5, s.mixed == 1.0, s.below == 0.001, s.mixed == 0.0, s.any > 1.7e308, s.any < -1.7e308]
+        for i in 0..8 { if all[i] { ends[i] += 1 } }
+        if s.small > 0.1 && s.small < 0.3 { parts[std.num.min<u64>(((s.small - 0.1) * 40.0).to_u64(), 7)] += 1 }
+    }
+    for n in ends { assert n >= 5 }
+    for n in parts { assert n >= 20 }
+}
+
+test "zeros give the number closest to 0" {
+    let t = std.tape.zeros()
+    assert std.json.encode(std.Draw.draw<Shares>(mut t)) == r#"{"small":0.1,"mixed":0.0,"below":0.0,"any":0.0,"up":null,"one":0.5,"shown":0.2}"#
+}
+
+/// Limits that stand as whole numbers on an `f64`.
+@derive(ruled.Rules, Copy)
+pub struct Temperature { @ruled.Rules(min: -2, max: 0) pub low: f64, @ruled.Rules(min: 0, max: 3) pub high: f64 }
+
+test "a number that an f64 would round to the limit is still outside" {
+    assert mistakes<Shares>(r#"{"small":0.30000000000000000001,"mixed":1.00000000000000001,"below":1.00000000000000000001e-3,"any":0,"up":0.24999999999999999999,"one":0.49999999999999999999,"shown":1}"#) == "small: expected a number from 0.1 to 0.3\nmixed: expected a number from -2.5 to 1\nbelow: expected a number of at most 0.001\nup: expected a number of at least 0.25\none: expected a number from 0.5 to 0.5"
+    assert mistakes<Shares>(r#"{"small":0.0999999999999999999999,"mixed":-2.50000000000000000001,"below":0,"any":0,"one":50.0e-2,"shown":1}"#) == "small: expected a number from 0.1 to 0.3\nmixed: expected a number from -2.5 to 1"
+    assert mistakes<Shares>(r#"{"small":0.10000000000000000001,"mixed":-2.49999999999999999999,"below":-1e-400,"any":0,"up":0.25000000000000000001,"one":0.500,"shown":1}"#) == "none"
+    assert mistakes<Temperature>(r#"{"low":1e-400,"high":-1e-400}"#) == "low: expected a number from -2 to 0\nhigh: expected a number from 0 to 3"
+    assert mistakes<Temperature>(r#"{"low":-2.0000000000000000001,"high":3.0000000000000000001}"#) == "low: expected a number from -2 to 0\nhigh: expected a number from 0 to 3"
+    assert mistakes<Temperature>(r#"{"low":-0.0,"high":-0}"#) == "none" && mistakes<Temperature>(r#"{"low":-20e-1,"high":0.3e1}"#) == "none"
+}

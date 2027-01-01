@@ -1,0 +1,38 @@
+/// A program that was written for version 0.1.0. It has to compile as it stands, so don't change it to suit the package.
+namespace tests
+
+@derive(ruled.Rules, Eq, Show)
+pub struct Old { @ruled.Rules(min: 1, max: 5) pub a: u8, @ruled.Rules(min_items: 1) pub list: Vec<u8>, @ruled.Rules(pattern: "^a", example: "a") pub word: str }
+
+/// Names that the trait has too, for functions of the program's own.
+fn Old.check(o: Old) -> bool { o.a == 1 }
+fn Old.spoil(o: Old) -> u8 { o.a + 1 }
+
+fn in_danish(p: ruled.Problem) -> str {
+    match p {
+        .NotJson { reason } => "ikke JSON: $reason",
+        .Missing => "mangler",
+        .Unknown => "ukendt",
+        .Repeated => "to gange",
+        .Kind { expected } => match expected { .Text => "tekst", .Number => "tal", .Truth => "ja eller nej", .List => "liste", .Object => "objekt" },
+        .NotWhole => "helt tal",
+        .Range { min, max } => "fra ${min ?? 0} til ${max ?? 0}",
+        .TooLarge => "for stort",
+        .Length { min, max, found } => "$found tegn, ikke ${min ?? 0} til ${max ?? 0}",
+        .Items { min, max, found } => "$found dele, ikke ${min ?? 0} til ${max ?? 0}",
+        .Pattern { pattern } => "passer ikke til $pattern",
+        .Choice { names } => "en af ${std.text.join(names, ", ")}",
+        .Rule { name } => "bryder $name",
+    }
+}
+
+test "a program for version 0.1.0 still compiles, and reads the same" {
+    let r = try ruled.decode<Old>(r#"{"a":9,"list":[],"word":"b"}"#)
+    let .Err(e) = r else { assert false; return }
+    assert std.text.join([in_danish(i.problem) for i in e.issues], "; ") == "fra 1 til 5; 0 dele, ikke 1 til 0; passer ikke til ^a"
+    let made = ruled.Issue { path: [], problem: .Range { min: .Some(1), max: .None } }
+    assert made.message() == "expected a number of at least 1"
+    assert ruled.Problem.Items { min: .Some(1), max: .None, found: 0 } == e.issues[1].problem
+    let o = ruled.decode<Old>(r#"{"a":1,"list":[1],"word":"ab"}"#)?
+    assert o.check() && o.spoil() == 2
+}

@@ -29,6 +29,17 @@ const SOURCE = `namespace runner
 pub struct Item { pub n: u8, pub o: Option<u8>, @ruled.Rules(max_len: 30) pub s: str, @ruled.Rules(max_items: 6) pub l: Vec<Option<bool>> }
 test "both" (seed: u64, mut t: std.Tape) { let _ = seed; let r = std.Draw.draw<Item>(mut t); assert !(r.n >= 100 && r.l.len() >= 4) }
 
+@derive(ruled.Rules)
+pub enum Kind { None, Of { @ruled.Rules(max: 200) n: u8, next: Option<Kind> }, Many(Map<str, u8>) }
+@derive(ruled.Rules)
+@ruled.Rules(check: is_even, says: "has to be even", example: "{\\"n\\":0}")
+pub struct Even { pub n: u8 }
+fn is_even(e: Even) -> bool { e.n % 2 == 0 }
+@derive(ruled.Rules)
+pub struct Thing { pub kind: Kind, pub e: Even, @ruled.Rules(min_decimal: "0.5", max_decimal: "9.5") pub x: f64, @ruled.Rules(max_len: 9) pub s: str = "abc" }
+test "deep" (seed: u64, mut t: std.Tape) { let _ = seed; let r = std.Draw.draw<Thing>(mut t); assert !(r.kind is .Of { n, .. } && n >= 100 && r.e.n >= 10) }
+test "broken" (seed: u64, mut t: std.Tape) { let _ = seed; let b = ruled.draw_broken<Thing>(mut t); assert b.issue.at() != "kind.Of.n" }
+
 ${NESTED}
 @derive(ruled.Rules)
 pub struct S14 { pub n: u8 }
@@ -89,7 +100,11 @@ test("--fuzz finds the failing case", async () => {
     "300",
   );
   expect(said).toContain("assertion_failed");
-  expect(said).toContain("_100_");
+  expect(said).toContain("runner.both_0_100_");
+  // The second variant with 100, no `next`, then an even 10 and the simplest of the rest.
+  expect(said).toContain("reduced: bt1_11_runner.deep_0_1_100_0_10_z3");
+  // The second variant, and nothing else that isn't the simplest.
+  expect(said).toContain("reduced: bt1_13_runner.broken_0_1_z");
   expect(code).not.toBe(0);
 });
 

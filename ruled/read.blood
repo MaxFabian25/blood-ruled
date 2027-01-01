@@ -10,7 +10,10 @@ priv fn wrong_kind<T>(expected: Kind, mut r: Reader) -> T fails { Stop } {
 @derive(Copy)
 priv enum Written { Whole { minus: bool, size: u64 }, Broken, Huge }
 
-priv fn written(raw: [u8]) -> Written {
+/// A number in JSON, exactly: its digits, without zeros at either end, times ten to the power `shift`. 0 has no digits.
+priv struct Digits { minus: bool, digits: str, shift: i64 }
+
+priv fn digits_of(raw: [u8]) -> Digits {
     let minus = raw.len > 0 && raw[0] == '-'
     let digits = ""
     // How many places the point stands to the right of the last digit.
@@ -24,7 +27,7 @@ priv fn written(raw: [u8]) -> Written {
         }
         at += 1
     }
-    if digits.is_empty() { return .Whole { minus, size: 0 } }
+    if digits.is_empty() { return Digits { minus: false, digits, shift: 0 } }
     if at < raw.len {
         at += 1
         let down = at < raw.len && raw[at] == '-'
@@ -36,9 +39,25 @@ priv fn written(raw: [u8]) -> Written {
     }
     let end = digits.len()
     while end > 1 && digits.byte(end - 1) == '0' { end -= 1; shift += 1 }
+    Digits { minus, digits: digits[0..end].clone(), shift }
+}
+
+/// Whether `a` is less than `b`, without the rounding of an `f64`.
+priv fn is_below(a: Digits, b: Digits) -> bool {
+    if a.minus != b.minus { return a.minus }
+    // 0 has no `minus`, so neither of them has one here.
+    if a.digits.is_empty() || b.digits.is_empty() { return a.digits.is_empty() && !b.digits.is_empty() }
+    let (left, right) = (a.digits.len().to_i64() + a.shift, b.digits.len().to_i64() + b.shift)
+    if left != right { return (left < right) != a.minus }
+    if a.minus { a.digits > b.digits } else { a.digits < b.digits }
+}
+
+priv fn written(raw: [u8]) -> Written {
+    let Digits { minus, digits, shift } = digits_of(raw)
+    if digits.is_empty() { return .Whole { minus, size: 0 } }
     if shift < 0 { return .Broken }
-    if end.to_i64() + shift > 20 { return .Huge }
-    let whole = digits[0..end].clone()
+    if digits.len().to_i64() + shift > 20 { return .Huge }
+    let whole = digits
     for _ in 0..shift { whole.push("0") }
     .Whole { minus, size: std.num.parse_u64(whole) catch { std.Malformed { .. } | std.Overflow { .. } => return .Huge } }
 }
@@ -96,16 +115,18 @@ priv fn decimal(node: std.json.DocNode, limits: Limits, mut r: Reader) -> f64 fa
     // Such as `1e400`, for which an `f64` has no room.
     let .Some(f) = node.as_f64() else {
         // Only a limit on the side where the number lies says what is wrong with it.
-        let unlimited = if node.raw_bytes()[0] == '-' { limits.min is .None } else { limits.max is .None }
-        if unlimited { r.report(.TooLarge) } else { r.report(.Range { min: limits.min, max: limits.max }) }
+        let unlimited = if node.raw_bytes()[0] == '-' { lowest(limits) is .None } else { highest(limits) is .None }
+        if unlimited { r.report(.TooLarge) } else { report_range(limits, mut r) }
         fail Stop {}
     }
-    let low = if limits.min is .Some(m) { f >= m.to_f64() } else { true }
-    let high = if limits.max is .Some(m) { f <= m.to_f64() } else { true }
+    let low = !(lowest(limits) is .Some(m)) || f > m || (f == m && !is_below(digits_of(node.raw_bytes()), digits_of(bare(m))))
+    let high = !(highest(limits) is .Some(m)) || f < m || (f == m && !is_below(digits_of(bare(m)), digits_of(node.raw_bytes())))
     if low && high { return f }
-    r.report(.Range { min: limits.min, max: limits.max })
+    report_range(limits, mut r)
     fail Stop {}
 }
+
+priv fn report_range(limits: Limits, mut r: Reader) { r.report(.Range { min: limits.min, max: limits.max, least: limits.least, greatest: limits.greatest }) }
 
 priv fn length(s: str) -> u64 {
     let n: u64 = 0
@@ -131,6 +152,7 @@ priv fn text(node: std.json.DocNode, limits: Limits, mut r: Reader) -> str fails
         let matches = p.matches
         if !matches(p.at, s) { ok = false; r.report(.Pattern { pattern: p.text.clone() }) }
     }
+    if !limits.format.is_empty() && !has_format(limits.format, s) { ok = false; r.report(.Pattern { pattern: "", format: limits.format.clone() }) }
     if !ok { fail Stop {} }
     s
 }
@@ -144,11 +166,19 @@ pub fn ruled.internal.need<T>(move x: Option<T>) -> T fails { Stop } {
     match move x { .Some(v) => v, .None => fail Stop {} }
 }
 
+/// Keeps in mind that the value here can't be used, while the values beside it still have rules to be asked.
+priv fn Reader.lose(mut r: Reader) { r.lost.push(r.path.clone()) }
+
+/// A list. Where the type of an item has a rule that only the derive can ask, the items that were read go on to it, even when
+/// others had to be left out. `lost` says which, so nothing takes such a list for a whole one.
 priv fn list<T: Rules>(node: std.json.DocNode, limits: Limits, mut r: Reader) -> Vec<T> fails { Stop } {
     if !node.is_array() { return wrong_kind<Vec<T>>(.List, mut r)? }
     let found = node.len()
     let ok = !outside(found, limits.min_items, limits.max_items)
-    if !ok { r.report(.Items { min: limits.min_items, max: limits.max_items, found }) }
+    if !ok {
+        r.report(.Items { min: limits.min_items, max: limits.max_items, found })
+        r.lose()
+    }
     let inner = of_items(limits)
     let xs: Vec<T> = []
     let elems = node.elems()
@@ -157,13 +187,85 @@ priv fn list<T: Rules>(node: std.json.DocNode, limits: Limits, mut r: Reader) ->
         // The list of mistakes is full, so the rest can only cost time.
         if r.more { fail Stop {} }
         r.enter(.Index { at })
-        match move ruled.internal.one<T>(e, inner, mut r) { .Some(x) => xs.push(x), .None => { ok = false } }
+        match move ruled.internal.one<T>(e, inner, mut r) { .Some(x) => xs.push(x), .None => { ok = false; r.lose() } }
         r.leave()
         at += 1
     }
-    if !ok { fail Stop {} }
+    if !ok && !limits.unread { fail Stop {} }
     xs
 }
+
+/// How many entries a map has, in which a key that is there twice counts once.
+priv fn entries(node: std.json.DocNode) -> u64 {
+    let seen: Set<str> = Set.new()
+    let fields = node.fields()
+    while fields.next(node) is .Some(f) { let _ = seen.insert(f.key_str()) }
+    seen.len()
+}
+
+/// A map. Like a field, a key that is there twice is a mistake, because one of its values would be lost. As in a list, values
+/// can go on to a rule of their type without the others.
+priv fn map<V: Rules>(node: std.json.DocNode, limits: Limits, mut r: Reader) -> Map<str, V> fails { Stop } {
+    if !node.is_object() { return wrong_kind<Map<str, V>>(.Object, mut r)? }
+    let found = if limits.min_entries is .None && limits.max_entries is .None { 0 } else { entries(node) }
+    let ok = !outside(found, limits.min_entries, limits.max_entries)
+    if !ok {
+        r.report(.Items { min: limits.min_entries, max: limits.max_entries, found, entries: true })
+        r.lose()
+    }
+    let inner = of_entries(limits)
+    let out: Map<str, V> = Map.new()
+    let seen: Set<str> = Set.new()
+    let fields = node.fields()
+    while fields.next(node) is .Some(f) {
+        if r.more { fail Stop {} }
+        let key = f.key_str()
+        if !seen.insert(key.clone()) {
+            report_at(key, .Repeated, mut r)
+            r.lose()
+            ok = false
+            continue
+        }
+        r.enter(.Key { name: key.clone() })
+        match move ruled.internal.one<V>(f.value, inner, mut r) { .Some(x) => out.insert(key, x), .None => { ok = false; r.lose() } }
+        r.leave()
+    }
+    if !ok && !limits.unread { fail Stop {} }
+    out
+}
+
+pub fn ruled.internal.has(node: std.json.DocNode, key: str) -> bool { node.get(key) is .Some(_) }
+
+/// Which variant the value names, of an enum that has one with fields. `full` says which those are. A variant without fields is
+/// its name as a text, and one with fields is an object with that name as its only key. `std.Json` also reads the first kind as
+/// such an object with nothing in it, and so does this.
+pub fn ruled.internal.variant(node: std.json.DocNode, names: [str], full: [bool], mut r: Reader) -> u64 fails { Stop } {
+    let name = ""
+    let boxed = node.is_object()
+    let fields = node.fields()
+    if node.as_str() is .Some(s) { name = s } else if boxed && node.len() == 1 && fields.next(node) is .Some(f) { name = f.key_str() }
+    for i in 0..names.len {
+        if names[i] != name { continue }
+        if full[i] == boxed { return i }
+        if boxed {
+            r.enter(.Key { name: name.clone() })
+            let is_object = ruled.internal.keys(ruled.internal.inside(node, name), [], false, mut r)
+            r.leave()
+            if is_object { return i }
+            fail Stop {}
+        }
+        r.report(.Kind { expected: .Object })
+        fail Stop {}
+    }
+    r.report(.Choice { names: names.to_vec() })
+    fail Stop {}
+}
+
+/// The fields of the variant that an object holds.
+pub fn ruled.internal.inside(node: std.json.DocNode, name: str) -> std.json.DocNode from { node } { node.get(name) ?? node }
+
+/// Reports that a `check` refused the value here.
+pub fn ruled.internal.denied(name: str, says: str, mut r: Reader) { r.report(.Rule { name: name.clone(), says: says.clone() }) }
 
 /// Looks at the keys of an object: which are unknown, and which are there twice. `false` when it is no object.
 pub fn ruled.internal.keys(node: std.json.DocNode, known: [str], open: bool, mut r: Reader) -> bool {

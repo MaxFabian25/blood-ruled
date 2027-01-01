@@ -1,4 +1,4 @@
-/** Compiles `refused/`, in which each type has rules that make no sense, and compares what the derive says about it. */
+/** Compiles `refused/` and `refused_values/`, in which each type has rules that make no sense, and compares what is said about it. */
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,17 +16,21 @@ afterAll(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("the derive refuses rules that make no sense, and says why", async () => {
-  for (const part of ["ruled", "refused"])
-    fs.cpSync(path.join(ROOT, part), path.join(dir, part), { recursive: true });
+/** What the compiler says about the package in the folder `name`. */
+async function check(name: string): Promise<string> {
+  const project = path.join(dir, name);
+  for (const part of ["ruled", name])
+    fs.cpSync(path.join(ROOT, part), path.join(project, part), {
+      recursive: true,
+    });
   fs.writeFileSync(
-    path.join(dir, "workspace.blood"),
-    'Workspace { members: ["ruled", "refused"] }\n',
+    path.join(project, "workspace.blood"),
+    `Workspace { members: ["ruled", "${name}"] }\n`,
   );
   const { file, env } = await Effect.runPromise(compiler);
   const blood = async (...args: ReadonlyArray<string>) => {
     const ran = Bun.spawn([file, ...args], {
-      cwd: dir,
+      cwd: project,
       env: { ...process.env, ...env },
       stdout: "pipe",
       stderr: "pipe",
@@ -39,18 +43,21 @@ test("the derive refuses rules that make no sense, and says why", async () => {
     return out + err;
   };
   await blood("pkg", "lock");
-  const store = path.join(dir, "store");
-  const said = await blood(
+  return blood(
     "--all-errors",
     "--no-color",
     "--db",
-    store,
+    path.join(project, "store"),
     "check",
-    "refused",
+    name,
   );
+}
+
+test("the derive refuses rules that make no sense, and says why", async () => {
+  const said = await check("refused");
   const cases = [
     ...fs
-      .readFileSync(path.join(dir, "refused/refused.blood"), "utf8")
+      .readFileSync(path.join(ROOT, "refused/refused.blood"), "utf8")
       .matchAll(
         /^\/\/ (.+)\n@derive\(ruled\.Rules\)\n(?:@ruled.*\n)?(?:struct|enum) (\w+)/gmu,
       ),
@@ -72,4 +79,25 @@ test("the derive refuses rules that make no sense, and says why", async () => {
       said: about.get(one.name) ?? said.slice(0, 2000),
     })),
   }).toEqual({ missed: [] });
+});
+
+test("a default or an example that breaks a rule doesn't compile", async () => {
+  const said = await check("refused_values");
+  const types = [
+    ...fs
+      .readFileSync(
+        path.join(ROOT, "refused_values/refused_values.blood"),
+        "utf8",
+      )
+      .matchAll(/^(?:struct|enum) (\w+)/gmu),
+  ].map(([, name]) => String(name));
+  const refused = [
+    ...said.matchAll(
+      /rejected invalid_const_expression: .*\.(\w+)_RULED_VALUES\)/gu,
+    ),
+  ].map(([, name]) => String(name));
+  expect({ said, refused: refused.toSorted() }).toEqual({
+    said,
+    refused: types.filter((name) => name !== "Fine").toSorted(),
+  });
 });

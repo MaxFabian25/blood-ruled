@@ -1,0 +1,77 @@
+/// Formats: what reading lets in is what the schema promises by the name of the format.
+namespace tests
+
+@derive(ruled.Rules, Eq, Show)
+pub struct Contact {
+    @ruled.Rules(format: "email") pub email: Option<str>,
+    @ruled.Rules(format: "uri") pub link: Option<str>,
+    @ruled.Rules(format: "date") pub day: Option<str>,
+    @ruled.Rules(format: "date-time") pub at: Option<str>,
+    @ruled.Rules(format: "uuid") pub id: Option<str>,
+    @ruled.Rules(format: "uri", max_len: 20, example: "https://a.org") pub short: Vec<str> = [],
+}
+
+priv fn says(key: str, text: str) -> str { mistakes<Contact>("{\"$key\":${std.json.encode(text)}}") }
+
+priv fn check_format(key: str, words: str, good: [str], bad: [str]) {
+    for one in good { if says(key, one) != "none" { let _ = dbg(one.clone()); assert false } }
+    for one in bad { if says(key, one) != "$key: $words" { let _ = dbg(one.clone()); assert false } }
+}
+
+test "email addresses, as in RFC 5321" {
+    check_format("email", "expected an email address",
+        ["a@b", "ada@example.org", "first.last+tag@sub.example.co", "!#$$%&'*+-/=?^_`{|}~@a", "\"a b\"@c", "\"a@\\\"b\"@c", "\"\"@c", "a@1.2", "a@xn--bcher-kva.example", "a@[127.0.0.1]", "a@[IPv6:::1]", "a@[ipv6:2001:db8::1]", "a@[IPv6:1:2:3:4:5:6:7:8]", "a@[IPv6:::ffff:1.2.3.4]"],
+        ["", "a", "@", "a@", "@b", "a b@c", ".a@b", "a.@b", "a..b@c", "a@b.", "a@.b", "a@b..c", "a@-b", "a@b-", "a@b_c", "a@b c", "a@b@c", "ø@b", "a@ø", "a@[127.0.0.256]", "a@[127.0.0]", "a@[::1]", "a@[IPv6:1::2::3]", "a@[IPv6:1:2:3:4:5:6:7]", "a@[IPv6:12345::]", "a@[127.0.0.1", "\"a\"b@c", "\"a@b", "\"a\n\"@b", "Ada <a@b>", "a@b\n", "(x)a@b"])
+}
+
+test "URIs, as in RFC 3986" {
+    check_format("link", "expected a URI, such as https://example.com/a",
+        ["http://a", "https://u:p@example.com:8080/a/b;c=1?q=/?x#f/?", "ftp://ftp.is.co.za/rfc/rfc1808.txt", "ldap://[2001:db8::7]/c=GB?objectClass?one", "mailto:John.Doe@example.com", "news:comp.infosystems.www.servers.unix", "tel:+1-816-555-1212", "telnet://192.0.2.16:80/", "urn:oasis:names:specification:docbook:dtd:xml:4.1.2", "a:", "a://", "a+b-c.9:x", "file:///etc/hosts", "http://a:/", "http://[v1.x:y]/", "http://a/%C3%B8", "http://[::ffff:1.2.3.4]", "http://a//b", "x:/", "http://999.1.1.1"],
+        ["", "a", "/a", "//a", "?q", "#f", "1a:b", ":a", "a b:c", "http://a b", "http://a/ b", "http://a/%", "http://a/%2", "http://a/%2z", "http://a/%z2", "http://a/%zz", "http://ø", "http://a/ø", "http://a/\\", "http://a/{x}", "http://a/<", "http://a/\"", "http://a/|", "http://a/^", "http://a/`", "http://a#b#c", "http://a:b", "http://a:1:2", "http://[::1", "http://::1/", "http://[1:2:3]", "http://[1::2::3]", "http://[::01.2.3.4]", "http://[fe80::1%25en0]", "http://[v.a]", "http://a[b]", "http://a@b@c", "http://a/[b]", "\nhttp://a", "http://a\n"])
+}
+
+test "dates, as in RFC 3339" {
+    check_format("day", "expected a date, such as 2027-01-31",
+        ["2027-01-31", "2024-02-29", "2000-02-29", "0000-01-01", "9999-12-31", "0001-04-30"],
+        ["", "2023-02-29", "1900-02-29", "2024-13-01", "2024-00-01", "2024-01-00", "2024-04-31", "2024-1-01", "2024-01-1", "24-01-01", "20240101", "2024/01/01", "2024-01-01 ", " 2024-01-01", "2024-01-01T00:00:00Z", "-2024-01-01", "+2024-01-01", "12024-01-01", "2024-W01-1", "2024-001", "２024-01-01"])
+}
+
+test "dates with a time, as in RFC 3339" {
+    check_format("at", "expected a date with a time and a zone, such as 2027-01-31T09:30:00Z",
+        ["2027-01-31T09:30:00Z", "1985-04-12T23:20:50.52Z", "1996-12-19T16:39:57-08:00", "1990-12-31T23:59:60Z", "1990-12-31T15:59:60-08:00", "1937-01-01T12:00:27.87+00:20", "2027-01-31t09:30:00z", "2024-02-29T00:00:00-00:00", "2024-01-01T00:00:00.123456789012345678901234567890Z", "2017-01-01T00:59:60.9+01:00", "2024-01-01T23:59:59+23:59", "0000-01-01T00:00:00+23:59", "9999-12-31T23:59:59-23:59", "2015-06-30T23:59:60Z"],
+        ["", "2027-01-31", "2027-01-31T09:30:00", "2027-01-31T09:30Z", "2027-01-31 09:30:00Z", "2027-01-31T24:00:00Z", "2027-01-31T09:60:00Z", "2027-01-31T09:30:61Z", "2027-01-31T09:30:60Z", "2016-12-30T23:59:60Z", "2016-12-31T23:59:60+01:00", "2027-02-29T00:00:00Z", "2027-01-31T09:30:00.Z", "2027-01-31T09:30:00,5Z", "2027-01-31T09:30:00+01", "2027-01-31T09:30:00+0100", "2027-01-31T09:30:00+24:00", "2027-01-31T09:30:00+01:60", "2027-01-31T09:30:00ZZ", "2027-01-31T09:30:00Z ", "2027-01-31T9:30:00Z", "2027-01-31T09:30:00 Z", "2027-01-31T09:30:00ø"])
+}
+
+test "UUIDs, as in RFC 4122" {
+    check_format("id", "expected a UUID, such as 6ba7b810-9dad-11d1-80b4-00c04fd430c8",
+        ["6ba7b810-9dad-11d1-80b4-00c04fd430c8", "6BA7B810-9DAD-11D1-80B4-00C04FD430C8", "00000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff", "2eb8aa08-aa98-11ea-b4aa-73b441d16380"],
+        ["", "6ba7b8109dad11d180b400c04fd430c8", "{6ba7b810-9dad-11d1-80b4-00c04fd430c8}", "urn:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8", "6ba7b810-9dad-11d1-80b4-00c04fd430c", "6ba7b810-9dad-11d1-80b4-00c04fd430c81", "6ba7b81-09dad-11d1-80b4-00c04fd430c8", "6ba7b810-9dad-11d1-80b4-00c04fd430cg", "6ba7b810-9dad-11d1-80b4 00c04fd430c8", " 6ba7b810-9dad-11d1-80b4-00c04fd430c8"])
+}
+
+test "a format and a length each say what is wrong" {
+    assert mistakes<Contact>(r#"{"short":["https://a.org/bcdefghij","a","http://a b/cdefghijkl"]}"#) == "short[0]: expected at most 20 characters, found 23\nshort[1]: expected a URI, such as https://example.com/a\nshort[2]: expected at most 20 characters, found 21\nshort[2]: expected a URI, such as https://example.com/a"
+}
+
+test "a format in the schema" {
+    let p = Contact.json_schema().get("properties")?
+    assert p.get("at")?.encode() == r#"{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]}"#
+    assert p.get("short")?.encode() == r#"{"type":"array","items":{"type":"string","maxLength":20,"format":"uri","examples":["https://a.org"]},"default":[]}"#
+}
+
+test "contacts" (seed: u64, mut t: std.Tape) { let _ = seed; let c = std.Draw.draw<Contact>(mut t); assert ruled.decode<Contact>(std.json.encode(c))? == c }
+
+@derive(ruled.Rules)
+pub struct Stamps { @ruled.Rules(format: "date") pub day: str, @ruled.Rules(format: "date-time") pub at: str, @ruled.Rules(format: "email") pub from: str, @ruled.Rules(format: "uri") pub link: str, @ruled.Rules(format: "uuid") pub id: str }
+
+test "drawn texts are many, and the simplest is plain" {
+    let zeros = std.tape.zeros()
+    assert std.json.encode(std.Draw.draw<Stamps>(mut zeros)) == r#"{"day":"2000-01-01","at":"2000-01-01T00:00:00Z","from":"a@a","link":"https://a","id":"00000000-0000-0000-0000-000000000000"}"#
+    let (days, times, mails, links, ids): (Set<str>, Set<str>, Set<str>, Set<str>, Set<str>) = (Set.new(), Set.new(), Set.new(), Set.new(), Set.new())
+    for seed in 0..300 {
+        let t = std.tape.fresh(seed)
+        let s = std.Draw.draw<Stamps>(mut t)
+        let _ = (days.insert(s.day.clone()), times.insert(s.at.clone()), mails.insert(s.from.clone()), links.insert(s.link.clone()), ids.insert(s.id.clone()))
+    }
+    assert days.len() > 200 && times.len() > 200 && mails.len() > 150 && links.len() > 200 && ids.len() > 290
+    assert days.contains("0000-01-01") && days.contains("9999-12-31") && days.contains("2024-02-29") && times.contains("2016-12-31T23:59:60Z")
+}

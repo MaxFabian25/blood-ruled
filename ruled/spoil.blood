@@ -1,0 +1,359 @@
+/// Nearly valid test data: a value that keeps every rule, in which one place is then spoiled.
+///
+/// Each type goes one step down a drawn value and either spoils it here or picks one part to go on with. So a mistake in a
+/// short field comes up as often as one in the list beside it, however long that is. What a type spoils is a try, because
+/// another rule on the way may mind too. [[ruled.draw_broken]] reads the result, and keeps it only when there is exactly one
+/// mistake.
+namespace ruled
+
+/// A JSON text that breaks exactly one rule.
+@derive(Eq, Show)
+pub struct Broken {
+    pub json: str,
+    /// The one mistake in it, as [[ruled.decode]] finds it. `issue.at()` is its place.
+    pub issue: Issue,
+}
+
+/// The way to the place that is spoiled, and what stands there then.
+pub struct Spoiler {
+    pub path: Vec<Step> = [],
+    /// The value that `text` replaces.
+    pub target: Vec<Step> = [],
+    pub text: str = "",
+}
+
+/// Puts `text` in place of the value here.
+priv fn Spoiler.put(mut s: Spoiler, move text: str) { s.target = s.path.clone(); s.text = text }
+
+/// Draws a value of `T` in which exactly one thing is wrong, as JSON. Use it to test that a program refuses it, and that it
+/// names the right place:
+///
+///     test "refuses what is nearly right" (seed: u64, mut t: std.Tape) {
+///         let bad = ruled.draw_broken<Task>(mut t)
+///         assert my_answer_to(bad.json).contains(bad.issue.at())
+///     }
+pub fn draw_broken<T: Rules + std.Json + std.Draw>(mut tape: std.Tape) -> Broken {
+    for _ in 0..50 {
+        let good = std.json.encode<T>(std.Draw.draw<T>(mut tape))
+        let doc = std.json.Doc.parse(good) catch { std.json.Bad { .. } => break }
+        let s = Spoiler {}
+        Rules.spoil<T>(doc.root(), Limits {}, mut s, mut tape)
+        let json = ""
+        push_spoiled(doc.root(), s, 0, mut json)
+        if only_issue<T>(json) is .Some(issue) { return Broken { json, issue } }
+    }
+    // Another kind of value is always wrong, and no rule inside it can mind.
+    for json in ["[]", "0", "null"] { if only_issue<T>(json) is .Some(issue) { return Broken { json: json.clone(), issue } } }
+    give_up<Broken>()
+}
+
+priv fn only_issue<T: Rules>(json: str) -> Option<Issue> {
+    let .Err(e) = try ruled.decode_with<T>(json, Options { max_issues: 2 }) else { return .None }
+    if e.issues.len() == 1 && !e.more { .Some(e.issues[0].clone()) } else { .None }
+}
+
+/// Writes `node` with the text of `s` at its target, which begins with the `depth` steps that led here.
+priv fn push_spoiled(node: std.json.DocNode, s: Spoiler, depth: u64, mut out: str) {
+    if depth == s.target.len() { out.push(s.text); return }
+    let first = true
+    match s.target[depth] {
+        .Index { at } => {
+            out.push("[")
+            let elems = node.elems()
+            let i: u64 = 0
+            while elems.next(node) is .Some(e) {
+                if !first { out.push(",") }
+                first = false
+                if i == at { push_spoiled(e, s, depth + 1, mut out) } else { out.push(e.encode()) }
+                i += 1
+            }
+            out.push("]")
+        },
+        .Key { name } => {
+            out.push("{")
+            let fields = node.fields()
+            while fields.next(node) is .Some(f) {
+                if !first { out.push(",") }
+                first = false
+                out.push("${std.json.encode(f.key_str())}:")
+                if f.key_eq(name) { push_spoiled(f.value, s, depth + 1, mut out) } else { out.push(f.value.encode()) }
+            }
+            out.push("}")
+        },
+    }
+}
+
+/// An object without the key `without`, and with `more` at its end.
+priv fn object_text(node: std.json.DocNode, without: Option<str>, more: str) -> str {
+    let parts: Vec<str> = []
+    let fields = node.fields()
+    while fields.next(node) is .Some(f) {
+        let key = f.key_str()
+        if without is .Some(one) && one == key { continue }
+        parts.push("${std.json.encode(key)}:${f.value.encode()}")
+    }
+    if !more.is_empty() { parts.push(more.clone()) }
+    "{${std.text.join(parts, ",")}}"
+}
+
+/// A key that the object hasn't got.
+priv fn new_key(node: std.json.DocNode, known: [str]) -> str {
+    let key = "extra"
+    loop {
+        let taken = node.get(key) is .Some(_)
+        for one in known { if one == key { taken = true } }
+        if !taken { return key }
+        key.push("_")
+    }
+}
+
+/// Another kind of value than belongs here: `other`, or `null` where that isn't allowed either.
+priv fn spoil_kind(other: str, mut s: Spoiler, mut tape: std.Tape) { s.put(if tape.pick(4) == 3 { "null" } else { other.clone() }) }
+
+/// `limits` for what is inside a list, a map or an `Option`. Only a field knows the `sizes`, so a list on its own has none.
+priv fn deeper(move limits: Limits) -> Limits {
+    if limits.sizes.is_empty() { return limits }
+    let room = limits.room
+    inside_of(limits, room)
+}
+
+/// A whole number outside of `low` to `high`, one that has decimals, or another kind of value.
+priv fn spoil_whole(low: str, high: str, mut s: Spoiler, mut tape: std.Tape) {
+    match tape.pick(4) {
+        0 => s.put(next_to(high, true)),
+        1 => s.put(next_to(low, false)),
+        2 => s.put(if low.starts_with("-") { "-0.5" } else { "$low.5" }),
+        _ => spoil_kind("\"1\"", mut s, mut tape),
+    }
+}
+
+/// The whole number after `n`, or the one before it. As text, because it can be one too many for its type.
+priv fn next_to(n: str, up: bool) -> str {
+    let minus = n.starts_with("-")
+    if n == "0" { return if up { "1" } else { "-1" } }
+    let digits = std.bytes.of_str(if minus { n[1..n.len()].clone() } else { n.clone() })
+    // Further from 0, or closer to it.
+    let grow = up != minus
+    let at = digits.len()
+    while at > 0 {
+        at -= 1
+        if grow && digits[at] == '9' { digits[at] = '0'; continue }
+        if !grow && digits[at] == '0' { digits[at] = '9'; continue }
+        digits[at] = if grow { digits[at] + 1 } else { digits[at] - 1 }
+        break
+    }
+    let out = if minus { "-" } else { "" }
+    if grow && digits[0] == '0' { out.push("1") }
+    let zeros: u64 = 0
+    while zeros + 1 < digits.len() && digits[zeros] == '0' && !(grow && digits[0] == '0') { zeros += 1 }
+    for i in zeros..digits.len() { out.push_byte(digits[i] & 127) }
+    if out == "-0" { "0" } else { out }
+}
+
+priv fn spoil_int(lo: i64, hi: i64, limits: Limits, mut s: Spoiler, mut tape: std.Tape) {
+    let (low, high) = (std.num.max<i64>(lo, limits.min ?? lo), std.num.min<i64>(hi, limits.max ?? hi))
+    if limits.unread && tape.pick(2) == 0 { s.put("${whole_between(low, high, mut tape)}"); return }
+    spoil_whole("$low", "$high", mut s, mut tape)
+}
+
+priv fn spoil_u64(limits: Limits, mut s: Spoiler, mut tape: std.Tape) {
+    if limits.unread && tape.pick(2) == 0 { s.put("${draw_u64(limits, mut tape)}"); return }
+    let high = if limits.max is .Some(m) { "$m" } else { "${std.u64.MAX}" }
+    spoil_whole("${limits.min ?? 0}", high, mut s, mut tape)
+}
+
+/// The number that an `f64` holds right after `x`, or right before it.
+priv fn next_decimal(x: f64, up: bool) -> f64 {
+    if x == 0.0 { return if up { f64.from_bits(1) } else { -f64.from_bits(1) } }
+    let bits = x.to_bits()
+    f64.from_bits(if up == (x > 0.0) { bits + 1 } else { bits - 1 })
+}
+
+priv fn spoil_decimal(limits: Limits, mut s: Spoiler, mut tape: std.Tape) {
+    if limits.unread && tape.pick(2) == 0 { s.put(std.json.encode<f64>(draw_decimal(limits, mut tape))); return }
+    let up = tape.pick(2) == 0
+    let end = if up { highest(limits) } else { lowest(limits) }
+    let .Some(x) = end else { spoil_kind("\"1\"", mut s, mut tape); return }
+    match tape.pick(3) {
+        0 => s.put(std.json.encode<f64>(if up { x + 1.0 } else { x - 1.0 })),
+        1 => s.put(std.json.encode<f64>(next_decimal(x, up))),
+        _ => spoil_kind("\"1\"", mut s, mut tape),
+    }
+}
+
+priv fn spoil_bool(mut s: Spoiler, mut tape: std.Tape) { spoil_kind(if tape.pick(2) == 0 { "0" } else { "\"true\"" }, mut s, mut tape) }
+
+/// The first `n` characters of `text`, and as many `a` after them as are missing.
+priv fn cut(text: str, n: u64) -> str {
+    let out = ""
+    let have: u64 = 0
+    for c in text.chars() {
+        if have == n { break }
+        let u: u32 = c
+        out.push_scalar(u)
+        have += 1
+    }
+    for _ in have..n { out.push("a") }
+    out
+}
+
+priv fn spoil_text(node: std.json.DocNode, limits: Limits, mut s: Spoiler, mut tape: std.Tape) {
+    let now = node.as_str() ?? limits.example
+    // Which rules there are to break.
+    let ways: Vec<u64> = []
+    if limits.min_len is .Some(n) && n > 0 { ways.push(0) }
+    if limits.max_len is .Some(n) && n <= LONGEST.to_u64() { ways.push(1) }
+    if limits.pattern is .Some(_) { ways.push(2) }
+    if !limits.format.is_empty() { ways.push(3) }
+    if limits.unread { ways.push(4) }
+    let choice = tape.pick(ways.len() * 3 + 1)
+    if choice == ways.len() * 3 { spoil_kind("1", mut s, mut tape); return }
+    let other = match ways[choice / 3] {
+        0 => cut(now, (limits.min_len ?? 1) - 1),
+        1 => cut(now, (limits.max_len ?? 0) + 1),
+        3 => { let all = near_format(limits.format); all[tape.pick(all.len())].clone() },
+        // Most texts miss a pattern. So does a part of one that matches, or one with a letter more.
+        _ => match tape.pick(4) {
+            0 => cut(now, length(now).saturating_sub(1)),
+            1 => cut(now, length(now) + 1),
+            2 => " $now",
+            _ => draw_text(Limits { min_len: limits.min_len, max_len: limits.max_len }, mut tape),
+        },
+    }
+    s.put(std.json.encode(other))
+}
+
+/// The length that a list or a map gets when its number is what breaks: one too few or one too many. `None` when it can't.
+priv fn wrong_number(now: u64, min: Option<u64>, max: Option<u64>, mut tape: std.Tape) -> Option<u64> {
+    let (few, many) = (min is .Some(a) && a > 0, max is .Some(b) && b <= LONGEST.to_u64() && now > 0)
+    if !few && !many { return .None }
+    if few && (!many || tape.pick(2) == 0) { .Some((min ?? 1) - 1) } else { .Some((max ?? 0) + 1) }
+}
+
+/// Goes on with one item, or spoils the list itself one time in three.
+priv fn spoil_list<T: Rules>(node: std.json.DocNode, limits: Limits, mut s: Spoiler, mut tape: std.Tape) {
+    let now = node.len()
+    if !node.is_array() { spoil_kind("{}", mut s, mut tape); return }
+    let kind = tape.pick(6)
+    if now > 0 && kind >= 2 {
+        let at = tape.pick(now)
+        let .Some(item) = node.at(at) else { return }
+        s.path.push(.Index { at })
+        T.spoil(item, deeper(of_items(limits)), mut s, mut tape)
+        s.up()
+        return
+    }
+    if kind != 1 && wrong_number(now, limits.min_items, limits.max_items, mut tape) is .Some(n) {
+        let parts: Vec<str> = []
+        let elems = node.elems()
+        while elems.next(node) is .Some(e) { if parts.len() == n { break }; parts.push(e.encode()) }
+        while parts.len() < n { parts.push(parts[0].clone()) }
+        s.put("[${std.text.join(parts, ",")}]")
+        return
+    }
+    spoil_kind("{}", mut s, mut tape)
+}
+
+priv fn spoil_map<V: Rules>(node: std.json.DocNode, limits: Limits, mut s: Spoiler, mut tape: std.Tape) {
+    let now = node.len()
+    if !node.is_object() { spoil_kind("[]", mut s, mut tape); return }
+    let kind = tape.pick(6)
+    if now > 0 && kind >= 2 {
+        let at = tape.pick(now)
+        let fields = node.fields()
+        for _ in 0..at { let _ = fields.next(node) }
+        let .Some(f) = fields.next(node) else { return }
+        if kind == 2 && tape.pick(2) == 1 {
+            let key = f.key_str()
+            s.put(object_text(node, .None, "${std.json.encode(key)}:${f.value.encode()}"))
+            return
+        }
+        s.path.push(.Key { name: f.key_str() })
+        V.spoil(f.value, deeper(of_entries(limits)), mut s, mut tape)
+        s.up()
+        return
+    }
+    if kind != 1 && wrong_number(now, limits.min_entries, limits.max_entries, mut tape) is .Some(n) {
+        let parts: Vec<str> = []
+        let first = ""
+        let fields = node.fields()
+        while fields.next(node) is .Some(f) {
+            if parts.len() == n { break }
+            if first.is_empty() { first = f.value.encode() }
+            parts.push("${std.json.encode(f.key_str())}:${f.value.encode()}")
+        }
+        let at: u64 = 0
+        while parts.len() < n {
+            if node.get("more$at") is .None { parts.push("\"more$at\":$first") }
+            at += 1
+        }
+        s.put("{${std.text.join(parts, ",")}}")
+        return
+    }
+    spoil_kind("[]", mut s, mut tape)
+}
+
+priv fn Spoiler.up(mut s: Spoiler) { let _ = ruled.internal.take<Step>(mut s.path) }
+
+/// What `T` can have wrong, or `null` where the field may be left out and not be `null`.
+priv fn spoil_maybe<T: Rules>(node: std.json.DocNode, limits: Limits, mut s: Spoiler, mut tape: std.Tape) {
+    if limits.not_null && tape.pick(4) == 3 { s.put("null"); return }
+    T.spoil(node, deeper(limits.clone()), mut s, mut tape)
+}
+
+/// Spoils an object with fields, or gives the number of the field to go on with. `checked` says that the whole type has a
+/// `check`, for which the number after the last field stands. Any higher number means that the object is spoiled.
+pub fn ruled.internal.spoil_fields(node: std.json.DocNode, known: [str], required: [str], open: bool, checked: bool, mut s: Spoiler, mut tape: std.Tape) -> u64 {
+    let done = known.len + 1
+    if !node.is_object() { spoil_kind("[]", mut s, mut tape); return done }
+    if checked && tape.pick(4) == 3 { return known.len }
+    let there: Vec<u64> = [i for i in 0..known.len if node.get(known[i]) is .Some(_)]
+    // One time in four it is about the object and its keys.
+    if there.len() > 0 && tape.pick(4) < 3 { return there[tape.pick(there.len())] }
+    match tape.pick(4) {
+        0 if required.len > 0 => { let key = required[tape.pick(required.len)]; s.put(object_text(node, .Some(key.clone()), "")) },
+        1 if !open => { let key = new_key(node, known); s.put(object_text(node, .None, "${std.json.encode(key)}:1")) },
+        2 if there.len() > 0 => {
+            let key = known[there[tape.pick(there.len())]]
+            let .Some(v) = node.get(key) else { return done }
+            s.put(object_text(node, .None, "${std.json.encode(key)}:${v.encode()}"))
+        },
+        _ => spoil_kind("[]", mut s, mut tape),
+    }
+    done
+}
+
+/// Spoils the field `key`. Where it has a `check`, another value for it is tried too, which the check may refuse.
+pub fn ruled.internal.spoil_field<T: Rules + std.Json>(node: std.json.DocNode, key: str, limits: Limits, checked: bool, mut s: Spoiler, mut tape: std.Tape) {
+    let .Some(v) = node.get(key) else { return }
+    s.path.push(.Key { name: key.clone() })
+    if checked && tape.pick(2) == 0 { s.put(std.json.encode<T>(Rules.draw_within<T>(limits, mut tape))) } else { Rules.spoil<T>(v, limits, mut s, mut tape) }
+    s.up()
+}
+
+/// Puts another whole value here, which the `check` on its type refuses.
+pub fn ruled.internal.spoil_whole<T: Rules + std.Json>(limits: Limits, mut s: Spoiler, mut tape: std.Tape) {
+    s.put(std.json.encode<T>(Rules.draw_within<T>(Limits { refused: true, ..limits.clone() }, mut tape)))
+}
+
+/// Spoils an enum, or gives the number of the variant whose fields to go on with. `names.len` stands for the whole value, and
+/// any higher number means that it is spoiled.
+pub fn ruled.internal.spoil_variant(node: std.json.DocNode, names: [str], full: [bool], checked: bool, mut s: Spoiler, mut tape: std.Tape) -> u64 {
+    if checked && tape.pick(4) == 3 { return names.len }
+    let now = names.len
+    if node.is_object() { for i in 0..names.len { if full[i] && node.get(names[i]) is .Some(_) { now = i } } }
+    if now < names.len && tape.pick(4) < 3 { s.path.push(.Key { name: names[now].clone() }); return now }
+    let other = "other"
+    while among(names, other) { other.push("_") }
+    let at = tape.pick(names.len)
+    let name = std.json.encode(names[at])
+    s.put(match tape.pick(3) {
+        0 => std.json.encode(other),
+        1 => if full[at] { name } else { "{$name:{\"extra\":1}}" },
+        _ => "0",
+    })
+    names.len + 1
+}
+
+/// Ends the variant that `spoil_variant` went into.
+pub fn ruled.internal.spoiled(mut s: Spoiler) { s.up() }

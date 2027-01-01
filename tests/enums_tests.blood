@@ -1,0 +1,82 @@
+/// Enums whose variants have fields, in the form that `std.Json` gives the same enum.
+namespace tests
+
+/// What a pen draws.
+@derive(ruled.Rules, Eq, Show)
+pub enum Shape {
+    Nothing,
+    /// Round.
+    Circle { @ruled.Rules(min: 1) r: u8, @ruled.Rules(rename: "colour", max_len: 5) color: str = "red" },
+    @ruled.Rules(rename: "pair") Pair(i8, Number),
+    @ruled.Rules(open) Group { @ruled.Rules(max_items: 100) all: Vec<Shape>, first: Option<Shape> },
+}
+
+@derive(ruled.Rules, Eq, Show)
+pub enum Expr { Num(i8), Neg(Expr), Add { left: Expr, right: Expr }, All { @ruled.Rules(min_items: 1) of: Vec<Expr> } }
+
+@derive(ruled.Rules, Eq, Show)
+pub struct Page { pub shapes: Vec<Shape>, pub main: Shape = .Nothing, pub marks: Map<str, Shape> }
+
+/// The same enum with Blood's own derive, and with ours.
+@derive(std.Json, Eq, Show)
+pub enum Theirs { Empty, One(u8), Two(u8, str), Named { x: i32, y: Option<bool> }, Held { all: Vec<Theirs> } }
+@derive(ruled.Rules, Eq, Show)
+pub enum Ours { Empty, One(u8), Two(u8, str), Named { x: i32, y: Option<bool> }, Held { all: Vec<Ours> } }
+
+test "enums" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let x = std.Draw.draw<Ours>(mut t)
+    let text = std.json.encode(x)
+    let same = std.json.decode<Theirs>(text)?
+    assert std.json.encode(same) == text && ruled.decode<Ours>(text)? == x
+}
+
+test "each form of a variant" {
+    let all: Vec<Theirs> = [.Empty, .One(7), .Two(1, "a"), .Named { x: -1, y: .Some(true) }, .Named { x: 0, y: .None }, .Held { all: [.Empty, .One(1)] }]
+    for one in all { assert std.json.encode(ruled.decode<Ours>(std.json.encode(one))?) == std.json.encode(one) }
+    assert ruled.decode<Shape>(r#"{"Circle":{"r":1}}"#)? == Shape.Circle { r: 1, color: "red" }
+    assert ruled.decode<Shape>("\"Nothing\"")? == Shape.Nothing
+    assert ruled.decode<Shape>(r#"{"Group":{"all":[{"pair":{"0":-1,"1":2}}],"later":1}}"#)? is .Group { .. }
+}
+
+test "a variant without fields can be an empty object, as std.Json reads it" {
+    assert std.json.decode<Theirs>(r#"{"Empty":{}}"#)? == Theirs.Empty && ruled.decode<Ours>(r#"{"Empty":{}}"#)? == Ours.Empty
+    assert ruled.decode<Shape>(r#"{"Group":{"all":[{"Nothing":{}}]}}"#)? == Shape.Group { all: [.Nothing], first: .None }
+}
+
+test "every mistake in a variant, each with its path" {
+    let names = "expected one of \"Nothing\", \"Circle\", \"pair\", \"Group\""
+    assert mistakes<Shape>(r#"{"Circle":{"r":0,"colour":"yellow","x":1}}"#) == "Circle.x: isn't a field here\nCircle.r: expected a number from 1 to 255\nCircle.colour: expected at most 5 characters, found 6"
+    assert mistakes<Shape>(r#"{"pair":{"0":200,"1":0}}"#) == "pair[\"0\"]: expected a number from -128 to 127\npair[\"1\"]: expected a number from 1 to 9999"
+    assert mistakes<Shape>(r#"{"Group":{"all":["Nothing",{"Circle":{}},"Circle"],"first":{"Nothing":{}}}}"#) == "Group.all[1].Circle.r: is missing\nGroup.all[2]: expected an object"
+    assert mistakes<Shape>(r#"{"Nothing":{"a":1}}"#) == "Nothing.a: isn't a field here"
+    assert mistakes<Shape>(r#"{"Nothing":null}"#) == "Nothing: expected an object"
+    for bad in ["\"Square\"", "{}", "3", r#"{"Circle":{"r":1},"Nothing":{}}"#, r#"{"Square":1}"#, r#"{"Circle":{"r":1},"Circle":{"r":1}}"#] { assert mistakes<Shape>(bad) == names }
+    assert mistakes<Shape>(r#"{"Circle":3}"#) == "Circle: expected an object"
+    assert mistakes<Page>(r#"{"shapes":[{"Circle":{"r":0}}],"marks":{"a":{"pair":{"0":1}}}}"#) == "shapes[0].Circle.r: expected a number from 1 to 255\nmarks.a.pair[\"1\"]: is missing"
+}
+
+test "an enum with fields in the schema" {
+    let s = Shape.json_schema().encode()
+    let want = r##"{"$id":"tests.Shape","$ref":"#/$defs/tests.Shape","$defs":{"tests.Shape":{"oneOf":[{"type":"string","enum":["Nothing"]},{"type":"object","properties":{"Nothing":{"type":"object","additionalProperties":false}},"additionalProperties":false,"minProperties":1,"maxProperties":1},{"type":"object","properties":{"Circle":{"type":"object","properties":{"r":{"type":"integer","minimum":1,"maximum":255},"colour":{"type":"string","maxLength":5,"default":"red"}},"required":["r"],"additionalProperties":false,"description":"Round."}},"required":["Circle"],"additionalProperties":false},{"type":"object","properties":{"pair":{"type":"object","properties":{"0":{"type":"integer","minimum":-128,"maximum":127},"1":{"type":"integer","minimum":1,"maximum":9999}},"required":["0","1"],"additionalProperties":false}},"required":["pair"],"additionalProperties":false},{"type":"object","properties":{"Group":{"type":"object","properties":{"all":{"type":"array","items":{"$ref":"#/$defs/tests.Shape"},"maxItems":100},"first":{"anyOf":[{"$ref":"#/$defs/tests.Shape"},{"type":"null"}]}},"required":["all"]}},"required":["Group"],"additionalProperties":false}],"description":"What a pen draws."}}}"##
+    if s != want { let _ = dbg(s.clone()) }
+    assert s == want
+    assert Page.json_schema().get("properties")?.get("main")?.get("default")?.encode() == "\"Nothing\""
+}
+
+test "pages" (seed: u64, mut t: std.Tape) { let _ = seed; let p = std.Draw.draw<Page>(mut t); assert ruled.decode<Page>(std.json.encode(p))? == p }
+test "expressions" (seed: u64, mut t: std.Tape) { let _ = seed; let e = std.Draw.draw<Expr>(mut t); assert ruled.decode<Expr>(std.json.encode(e))? == e }
+
+test "each variant comes up, and an enum that holds itself stays small" {
+    let seen: Vec<u64> = Vec.filled(8, 0)
+    for seed in 0..300 {
+        let t = std.tape.fresh(seed)
+        match std.Draw.draw<Shape>(mut t) { .Nothing => seen[0] += 1, .Circle { .. } => seen[1] += 1, .Pair { .. } => seen[2] += 1, .Group { .. } => seen[3] += 1 }
+        let u = std.tape.fresh(seed)
+        match std.Draw.draw<Expr>(mut u) { .Num { .. } => seen[4] += 1, .Neg { .. } => seen[5] += 1, .Add { .. } => seen[6] += 1, .All { .. } => seen[7] += 1 }
+        assert t.at < 20000 && u.at < 20000
+    }
+    for n in seen { assert n > 30 }
+}
+
+test "zeros give the first variant" { let t = std.tape.zeros(); assert std.Draw.draw<Expr>(mut t) == Expr.Num(0) }
