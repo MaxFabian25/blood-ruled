@@ -4,9 +4,30 @@
 namespace ruled
 
 pub fn ruled.internal.enter_key(name: str, mut r: Reader) { r.enter(.Key { name: name.clone() }) }
-pub fn ruled.internal.enter_item(at: u64, mut r: Reader) { r.enter(.Index { at }) }
+/// The item number `at` of those that were read. Its place counts the ones before it that were lost too.
+pub fn ruled.internal.enter_item(at: u64, mut r: Reader) {
+    let place = at
+    for gone in r.lost { if gone.len() == r.path.len() + 1 && is_in(gone, r.path) && gone[gone.len() - 1] is .Index { at: n } && n <= place { place += 1 } }
+    r.enter(.Index { at: place })
+}
+
+priv fn is_in(place: Vec<Step>, outer: Vec<Step>) -> bool {
+    if place.len() < outer.len() { return false }
+    for i in 0..outer.len() { if place[i] != outer[i] { return false } }
+    true
+}
+
+/// Whether the value here, or something in it, was lost.
+priv fn Reader.has_lost(r: Reader) -> bool {
+    for gone in r.lost { if is_in(gone, r.path) { return true } }
+    false
+}
+
+/// `x`, unless a part of it was lost. The derive asks this after the rules inside `x` and before a `check`.
+pub fn ruled.internal.unharmed<T>(move x: Option<T>, mut r: Reader) -> Option<T> { if r.has_lost() { .None } else { x } }
 pub fn ruled.internal.back(mut r: Reader) { r.leave() }
-pub fn ruled.internal.broke(name: str, mut r: Reader) { r.report(.Rule { name: name.clone() }) }
+/// Reports a broken rule, unless the value lacks a part. Then the rule was asked about something else than what stood there.
+pub fn ruled.internal.broke(name: str, mut r: Reader) { if !r.has_lost() { r.report(.Rule { name: name.clone() }) } }
 pub fn ruled.internal.reader() -> Reader { Reader {} }
 
 /// The items last to first, so that `take` gives them in their order.

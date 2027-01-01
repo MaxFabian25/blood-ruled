@@ -260,12 +260,21 @@ priv fn check_of(attrs: Vec<std.meta.AttrArg>, place: str) -> Option<Check> fail
     .Some(Check { ask, says })
 }
 
+/// Why the limit `text` can't be a rule of an `f64`. `n` is the number that it would become, so the schema would state another
+/// limit than the one that stands here.
+priv fn rounded(key: str, text: str, n: f64) -> Option<str> {
+    let (given, made) = (digits_of(text), digits_of(bare(n)))
+    if is_below(given, made) || is_below(made, given) { .Some("`$key` is $text, which an `f64` can't hold: the schema would say ${bare(n)}") } else { .None }
+}
+
 /// The number in a limit with decimals.
 priv fn decimal_in(attrs: Vec<std.meta.AttrArg>, key: str, place: str) -> Option<f64> fails { std.meta.Refused } {
     if !std.meta.has_attr(attrs, key)? { return .None }
     let text = std.meta.attr_str(attrs, key, "")?
     let n = std.num.parse_f64(text) catch { _ => fail no(place, "`$key: \"$text\"` is no number") }
     if std.json.encode<f64>(n) == "null" { fail no(place, "`$key: \"$text\"` is no number that an `f64` can hold") }
+    let digits = if text.starts_with("+") { text[1..].clone() } else { text.clone() }
+    if rounded(key, digits, n) is .Some(why) { fail no(place, why) }
     .Some(n)
 }
 
@@ -305,6 +314,7 @@ priv fn given(s: std.meta.Schema, f: std.meta.Field) -> Given fails { std.meta.R
     }
     if out.decimals != 0 {
         // Both limits stand in one place, so that reading and the schema find them there.
+        for i in 0..2 { if out.has >> i & 1 == 1 && rounded(NUMBERS[i], "${out.nums[i]}", out.nums[i].to_f64()) is .Some(why) { fail no(f.name, why) } }
         if out.has & 1 != 0 { out.decimals |= 1; out.least = out.nums[0].to_f64() }
         if out.has & 2 != 0 { out.decimals |= 2; out.greatest = out.nums[1].to_f64() }
         if out.decimals == 3 && out.least > out.greatest { fail no(f.name, "the least value is more than the greatest, so no value would fit") }
@@ -324,6 +334,7 @@ priv fn given(s: std.meta.Schema, f: std.meta.Field) -> Given fails { std.meta.R
     for i in [4u64, 6] { if out.has >> i & 1 == 1 && out.nums[i] > 0 && k.of_itself && std.meta.def_info(s, s.target).shape is .Struct { .. } { fail no(f.name, "with `${NUMBERS[i]}: ${out.nums[i]}`, each value holds another one, so none could end") } }
     out.whole_example = k.leaf is .Other && out.check is .Some(_)
     if !out.example.is_empty() && k.leaf is .Other && !out.whole_example { fail no(f.name, "`example` is about a text or a number") }
+    if out.whole_example && std.meta.ty_node(s, f.ty) is .Bool && out.example != "true" && out.example != "false" && !out.example.is_empty() { fail no(f.name, "the `example` of a `bool` is \"true\" or \"false\"") }
     if out.check is .Some(_) && out.example.is_empty() { fail no(f.name, "a `check` needs an `example: \"..\"` that it accepts, for when test data finds no other value") }
     if !out.format.is_empty() && out.has & 12 != 0 && out.example.is_empty() { fail no(f.name, "a `format` with a least or greatest length needs an `example: \"..\"`, because test data can't draw for both") }
     for i in [0u64, 2, 4, 6] {

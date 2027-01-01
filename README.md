@@ -3,7 +3,7 @@
 Write the rules of a field once, next to the field. A [Blood](https://github.com/anomalyco/blood) program then reads JSON by them, says everything that is wrong with it, gives them to others as a JSON Schema, and draws test data that keeps to them.
 
 > [!WARNING]
-> **Blood is pre-alpha, and so is this.** Version 0.2.0 needs Blood 0.0.29. Each release of Blood can change the language, and then this package needs a new version too.
+> **Blood is pre-alpha, and so is this.** Version 0.2.0 needs Blood 0.0.30. Each release of Blood can change the language, and then this package needs a new version too.
 
 ```text
 type Hour = u8 where self <= 23
@@ -34,7 +34,7 @@ The derive writes Blood's own `std.Json`, `std.JsonSchema` and `std.Draw`. So a 
 
 ## Try it
 
-You need Git, [Blood 0.0.29](https://github.com/anomalyco/blood/releases/tag/v0.0.29) and Clang 16 or newer. [start/start.blood](start/start.blood) is a whole program around the `Task` above.
+You need Git, [Blood 0.0.30](https://github.com/anomalyco/blood/releases/tag/v0.0.30) and Clang 16 or newer. [start/start.blood](start/start.blood) is a whole program around the `Task` above.
 
 ```console
 $ git clone --branch v0.2.0 https://github.com/MaxFabian25/blood-ruled.git
@@ -87,6 +87,7 @@ It needs no access to files, the network or anything else outside the program.
 
 - **A rule on a list, a map or an `Option` holds for what is inside.** `@ruled.Rules(max_items: 3, max_len: 20) tags: Vec<str>` limits both.
 - **A type with a rule of its own works too,** alone, in a `Vec`, in a `Map` and in an `Option`. Its least and greatest number reach the schema. For any other rule, such as `self % 2 == 0`, give an `example`. The schema can't state that one.
+- **A limit on an `f64` is exact.** `0.49999999999999999999` is less than `0.5`, though an `f64` rounds it to that. A limit with decimals that an `f64` can't hold doesn't compile.
 - **Rules that make no sense don't compile.** `min: 5` with `max: 4`, a `max: 256` on a `u8` and an `example` that breaks its own pattern each get a message that says so.
 - **A type can contain itself.** Its schema then uses `$defs` and `$ref`.
 - **A pattern means the same in the schema and here.** `\d` is `0` to `9` in both, though Blood's own `regex` also takes the digits of other scripts. What can't be made to agree is refused: `\b`, `\p{L}`, `\0`, `\x41`, `\u0041`, `\1`, `[^]`, `[\D]`, and everything after `(?` except `:`.
@@ -108,7 +109,7 @@ Inside a variant, a default has to be a number, a text, `true` or `false`. On an
 
 ### Maps
 
-A `Map` from `str` to any supported type is an object. A mistake in a value names its key, such as `prices.tea: expected a number of at least 0`. A key that is there twice is a mistake, as with a field.
+A `Map` from `str` to any supported type is an object. A mistake in a value names its key, such as `prices.tea: expected a number of at least 0`. A key that is there twice is a mistake, as with a field, and counts as one entry.
 
 ### Variants with fields
 
@@ -123,7 +124,7 @@ enum Shape {
 }
 ```
 
-A rule needs a field with a name, because Blood allows no attribute on `u8` in `Pair(u8, u8)`. Two forms that `std.Json` also reads are mistakes here, as they are in its own schema: `{"Nothing":{}}`, and a key that no field has.
+A rule needs a field with a name, because Blood allows no attribute on `u8` in `Pair(u8, u8)`. Like `std.Json`, reading takes `{"Nothing":{}}` too, and the schema says so. A key that no field has is a mistake, as in a struct, where `std.Json` skips it. `@ruled.Rules(open)` on the variant skips it here as well.
 
 ### Formats
 
@@ -167,8 +168,10 @@ test "refuses what is nearly right" (seed: u64, mut t: std.Tape) {
 
 ## New in 0.2.0
 
-Defaults, maps, limits with decimals, variants with fields, formats, checks and `ruled.draw_broken` are new. A program for 0.1.0 compiles without a change, and its texts are read with the same result.
+Defaults, maps, limits with decimals, variants with fields, formats, checks and `ruled.draw_broken` are new. A program for 0.1.0 compiles without a change, and its texts are read with the same result, but for the next two points.
 
+- **A list shows more of its mistakes.** In a `Vec` of a type with a rule such as `self % 2 == 0`, an item of another kind hid that rule for all other items. Now each item is asked.
+- **On an `f64`, a number that only rounding brings to its limit is refused,** as the schema says.
 - **Some variants of `ruled.Problem` have more fields.** `Range` has `least` and `greatest`, `Items` has `entries`, `Pattern` has `format` and `Rule` has `says`. A `match` that doesn't name them still compiles. It has to look at them once a type uses the new rules.
 - **Three messages of the compiler name what is new.** They list what a struct, an enum and a type with a rule can take.
 
@@ -182,6 +185,7 @@ Defaults, maps, limits with decimals, variants with fields, formats, checks and 
 - **A type nested about 20 levels deep doesn't compile.** Blood's own `@derive(std.Json)` stops there too, with `linear_not_consumed`.
 - **It is slower than `std.Json`.** A text of 100 KB with 1,000 items took 0.81 ms. `std.Json` and checks written by hand took 0.38 ms. Both are medians of 9 runs on a busy Linux computer. The difference comes from reading the whole text into a tree first, which is what lets it go on after a mistake.
 - **A key of a map has no rules.**
+- **A `check` on a struct can't be used when that struct and another one hold each other.** The compiler then says `unsupported_type`. On a struct that holds itself, it works.
 - **`std.json.decode` gives one error only,** as its type allows. It then holds every mistake in its text. `ruled.decode` gives the list.
 
 ## Other packages

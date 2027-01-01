@@ -132,11 +132,32 @@ pub fn ruled.internal.fields(props: std.json.Value, required: [str], open: bool,
     documented(o.finish(), doc)
 }
 
-/// An enum that has a variant with fields: the names of those without, and then each of the others as an object.
+/// An object whose one key is one of `names`, with nothing in it.
+priv fn empty_objects(names: [str]) -> std.json.Value {
+    let props = std.json.object()
+    for name in names {
+        let nothing = std.json.object()
+        nothing.push("type", words("object"))
+        nothing.push("additionalProperties", .Bool { value: false })
+        props.push(name, nothing.finish())
+    }
+    let o = std.json.object()
+    o.push("type", words("object"))
+    o.push("properties", props.finish())
+    o.push("additionalProperties", .Bool { value: false })
+    o.push("minProperties", count(1))
+    o.push("maxProperties", count(1))
+    o.finish()
+}
+
+/// An enum that has a variant with fields: the names of those without, the same as objects, and then each of the others.
 pub fn ruled.internal.either(names: [str], full: [bool], shapes: [std.json.Value], doc: str) -> std.json.Value {
     let ways: Vec<std.json.Value> = []
     let bare = [names[i].clone() for i in 0..names.len if !full[i]]
-    if bare.len() > 0 { ways.push(ruled.internal.choice(bare, "")) }
+    if bare.len() > 0 {
+        ways.push(ruled.internal.choice(bare, ""))
+        ways.push(empty_objects(bare))
+    }
     let at: u64 = 0
     for i in 0..names.len {
         if !full[i] { continue }
@@ -150,13 +171,13 @@ pub fn ruled.internal.either(names: [str], full: [bool], shapes: [std.json.Value
     documented(o.finish(), doc)
 }
 
-/// A shape with one more word about it, which is JSON as text. An empty text adds nothing.
+/// A shape with `key`, whose value is JSON as text, in place of what it had there. An empty text changes nothing.
 priv fn with(shape: std.json.Value, key: str, json: str, in_list: bool) -> std.json.Value {
     if json.is_empty() { return shape.clone() }
     let .Object { keys, values } = shape else { return shape.clone() }
     let value = std.json.Value.parse(json) catch { std.json.Bad { .. } => give_up<std.json.Value>() }
     let o = std.json.object()
-    for i in 0..keys.len() { o.push(keys[i], values[i]) }
+    for i in 0..keys.len() { if keys[i] != key { o.push(keys[i], values[i]) } }
     o.push(key, if in_list { listed([value]) } else { value })
     o.finish()
 }

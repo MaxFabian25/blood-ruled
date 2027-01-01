@@ -235,7 +235,7 @@ pub fn decode_node<T: Rules>(node: std.json.DocNode, options: Options) -> T fail
         ruled.internal.only_example, ruled.internal.proven, ruled.internal.proven_example, ruled.internal.put_variant,
         ruled.internal.settled, ruled.internal.spoil_field, ruled.internal.spoil_fields, ruled.internal.spoil_variant,
         ruled.internal.spoil_whole, ruled.internal.spoiled, ruled.internal.stays, ruled.internal.the_example,
-        ruled.internal.unread, ruled.internal.values_of, ruled.internal.variant, ruled.internal.which,
+        ruled.internal.unharmed, ruled.internal.unread, ruled.internal.values_of, ruled.internal.variant, ruled.internal.which,
         ruled.internal.with_default, ruled.internal.with_example, std.Tape, std.tape.zeros,
         ruled.internal.back, ruled.internal.broke, ruled.internal.choice, ruled.internal.complete, ruled.internal.copy,
         ruled.internal.describe_one, ruled.internal.document, ruled.internal.draw_any, ruled.internal.draw_one,

@@ -349,7 +349,7 @@ pub fn ruled.internal.spoil_variant(node: std.json.DocNode, names: [str], full: 
     let name = std.json.encode(names[at])
     s.put(match tape.pick(3) {
         0 => std.json.encode(other),
-        1 => if full[at] { name } else { "{$name:{}}" },
+        1 => if full[at] { name } else { "{$name:{\"extra\":1}}" },
         _ => "0",
     })
     names.len + 1

@@ -48,3 +48,16 @@ test "zeros give the number closest to 0" {
     let t = std.tape.zeros()
     assert std.json.encode(std.Draw.draw<Shares>(mut t)) == r#"{"small":0.1,"mixed":0.0,"below":0.0,"any":0.0,"up":null,"one":0.5,"shown":0.2}"#
 }
+
+/// Limits that stand as whole numbers on an `f64`.
+@derive(ruled.Rules, Copy)
+pub struct Temperature { @ruled.Rules(min: -2, max: 0) pub low: f64, @ruled.Rules(min: 0, max: 3) pub high: f64 }
+
+test "a number that an f64 would round to the limit is still outside" {
+    assert mistakes<Shares>(r#"{"small":0.30000000000000000001,"mixed":1.00000000000000001,"below":1.00000000000000000001e-3,"any":0,"up":0.24999999999999999999,"one":0.49999999999999999999,"shown":1}"#) == "small: expected a number from 0.1 to 0.3\nmixed: expected a number from -2.5 to 1\nbelow: expected a number of at most 0.001\nup: expected a number of at least 0.25\none: expected a number from 0.5 to 0.5"
+    assert mistakes<Shares>(r#"{"small":0.0999999999999999999999,"mixed":-2.50000000000000000001,"below":0,"any":0,"one":50.0e-2,"shown":1}"#) == "small: expected a number from 0.1 to 0.3\nmixed: expected a number from -2.5 to 1"
+    assert mistakes<Shares>(r#"{"small":0.10000000000000000001,"mixed":-2.49999999999999999999,"below":-1e-400,"any":0,"up":0.25000000000000000001,"one":0.500,"shown":1}"#) == "none"
+    assert mistakes<Temperature>(r#"{"low":1e-400,"high":-1e-400}"#) == "low: expected a number from -2 to 0\nhigh: expected a number from 0 to 3"
+    assert mistakes<Temperature>(r#"{"low":-2.0000000000000000001,"high":3.0000000000000000001}"#) == "low: expected a number from -2 to 0\nhigh: expected a number from 0 to 3"
+    assert mistakes<Temperature>(r#"{"low":-0.0,"high":-0}"#) == "none" && mistakes<Temperature>(r#"{"low":-20e-1,"high":0.3e1}"#) == "none"
+}

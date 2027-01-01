@@ -96,14 +96,14 @@ test "a long list doesn't hide the short field beside it" {
 }
 
 test "what is next to a limit is what comes up" {
-    let (least, most) = (false, false)
+    let (least, most, widest) = (false, false, false)
     for seed in 0..300 {
         let t = std.tape.fresh(seed)
         let b = ruled.draw_broken<Limited>(mut t)
         if b.json.contains("\"n\":6") { most = true }
         if b.json.contains("\"n\":-1") { least = true }
         let u = std.tape.fresh(seed)
-        let _ = ruled.draw_broken<Wide>(mut u).json.contains("18446744073709551616")
+        if ruled.draw_broken<Wide>(mut u).json.contains("18446744073709551616") { widest = true }
     }
-    assert least && most
+    assert least && most && widest
 }

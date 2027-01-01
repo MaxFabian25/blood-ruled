@@ -203,6 +203,7 @@ priv fn record(mut b: std.meta.Builder, s: std.meta.Schema, mut all: Shared, at:
             let taken = quote { ruled.internal.got::<$(below)>(move $plain) }
             let option = std.meta.declared_use(s, "std.Option")?
             let kept = if ruled_inside { converted(mut b, s, Course { way: .Raise, reader: p2 }, f.name, taken, below, ty)? } else { quote { $option.Some { value: $taken } } }
+            if g.unread { kept = quote { ruled.internal.unharmed::<$(ty)>($kept, mut $p2) } }
             if g.check is .Some(c) {
                 let (name, says) = (std.meta.str_lit(mut b, f.name), std.meta.str_lit(mut b, c.says))
                 kept = filtered(mut b, s, kept, ty, c.ask, quote { ruled.internal.denied($name, $says, mut $p2) })?

@@ -85,3 +85,22 @@ test "zeros end" {
     let t = std.tape.zeros()
     assert mistakes<Plan>(std.json.encode(std.Draw.draw<Plan>(mut t))) == "none"
 }
+
+fn is_on(x: bool) -> bool { x }
+fn is_off(x: bool) -> bool { !x }
+
+@derive(ruled.Rules, Copy, Eq, Show)
+pub struct Switches {
+    @ruled.Rules(check: is_on, says: "has to be on", example: "true") pub on: bool,
+    @ruled.Rules(check: is_off, says: "has to be off", example: "false") pub off: bool,
+}
+
+test "a check on true or false uses its example" {
+    assert mistakes<Switches>(r#"{"on":false,"off":true}"#) == "on: has to be on\noff: has to be off"
+    for seed in 0..40 { let t = std.tape.fresh(seed); assert std.Draw.draw<Switches>(mut t) == Switches { on: true, off: false } }
+}
+
+test "the example of a field stands in place of the one of its type" {
+    let text = Plan.json_schema().get("properties")?.get("long")?.encode()
+    assert text.contains(r#""examples":[{"from":1,"to":255}]"#) && !text.contains(r#""to":2}"#)
+}

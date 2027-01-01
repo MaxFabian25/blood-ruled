@@ -45,6 +45,8 @@ pub struct Stop {}
 pub struct Reader {
     pub issues: Vec<Issue> = [],
     pub path: Vec<Step> = [],
+    /// The places of the values that can't be used, each with a mistake in `issues`.
+    pub lost: Vec<Vec<Step>> = [],
     pub skip_unknown: bool = false,
     pub room: u64 = 100,
     pub more: bool = false,
