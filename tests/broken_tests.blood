@@ -1,0 +1,109 @@
+/// Nearly valid test data: exactly one thing is wrong, and the value says which.
+namespace tests
+
+/// The one mistake, as a reader of the text finds it, is the one that the value names.
+priv fn holds_one<T: ruled.Rules + std.Json + std.Draw>(mut t: std.Tape) -> bool {
+    let b = ruled.draw_broken<T>(mut t)
+    let r = try ruled.decode<T>(b.json)
+    let .Err(e) = r else { return false }
+    e.issues.len() == 1 && !e.more && e.issues[0] == b.issue
+}
+
+test "one mistake in questions" (seed: u64, mut t: std.Tape) { let _ = seed; assert holds_one<Question>(mut t) }
+test "one mistake in each place for a rule" (seed: u64, mut t: std.Tape) { let _ = seed; assert holds_one<Ruled>(mut t) }
+test "one mistake in trees" (seed: u64, mut t: std.Tape) { let _ = seed; assert holds_one<Node>(mut t) }
+test "one mistake in numbers" (seed: u64, mut t: std.Tape) { let _ = seed; assert holds_one<Numbers>(mut t) && holds_one<Extremes>(mut t) }
+test "one mistake in patterns" (seed: u64, mut t: std.Tape) { let _ = seed; assert holds_one<Patterns>(mut t) && holds_one<Loose>(mut t) }
+test "one mistake in defaults" (seed: u64, mut t: std.Tape) { let _ = seed; assert holds_one<Server>(mut t) }
+test "one mistake in maps" (seed: u64, mut t: std.Tape) { let _ = seed; assert holds_one<Scores>(mut t) }
+test "one mistake in decimals" (seed: u64, mut t: std.Tape) { let _ = seed; assert holds_one<Shares>(mut t) }
+test "one mistake in enums" (seed: u64, mut t: std.Tape) { let _ = seed; assert holds_one<Shape>(mut t) && holds_one<Level>(mut t) }
+test "one mistake in formats" (seed: u64, mut t: std.Tape) { let _ = seed; assert holds_one<Stamps>(mut t) }
+test "one mistake in checks" (seed: u64, mut t: std.Tape) { let _ = seed; assert holds_one<Plan>(mut t) && holds_one<Lonely>(mut t) }
+test "one mistake in nothing at all" { let t = std.tape.zeros(); assert holds_one<Empty>(mut t) }
+
+/// A text with a letter too many breaks both rules.
+@derive(ruled.Rules)
+pub struct Code { @ruled.Rules(pattern: "^[a-z]{3}$$", max_len: 3, example: "abc") pub code: str }
+
+test "never two mistakes, also where one value has two rules" {
+    for seed in 0..1500 {
+        let t = std.tape.fresh(seed)
+        assert holds_one<Code>(mut t) && holds_one<Loose>(mut t) && holds_one<Contact>(mut t) && holds_one<Span>(mut t)
+    }
+}
+
+test "a check that refuses nothing doesn't hold up the drawing" {
+    for seed in 0..100 { let t = std.tape.fresh(seed); assert holds_one<Small>(mut t) }
+}
+
+/// A check that refuses nothing, so no value can break it.
+fn is_small(s: Small) -> bool { s.n <= 255 }
+@derive(ruled.Rules, Copy)
+@ruled.Rules(check: is_small, says: "can't be", example: "{\"n\":1}")
+pub struct Small { pub n: u8 }
+
+/// How often each mistake comes up in `n` values, by its place without numbers and its words up to the first digit or quote.
+priv fn seen_in<T: ruled.Rules + std.Json + std.Draw>(n: u64) -> Map<str, u64> {
+    let seen: Map<str, u64> = Map.new()
+    for seed in 0..n {
+        let t = std.tape.fresh(seed)
+        let b = ruled.draw_broken<T>(mut t)
+        let key = ""
+        for step in b.issue.path { key.push(match step { .Index { .. } => "#", .Key { name } => if name.starts_with("extra") { "+" } else { ".$name" } }) }
+        key.push(match b.issue.problem {
+            .NotJson { .. } => " json", .Missing => " missing", .Unknown => " unknown", .Repeated => " twice", .Kind { .. } => " kind", .NotWhole => " broken",
+            .Range { .. } => " range", .TooLarge => " large", .Length { found, max, .. } => if max is .Some(m) && found > m { " long" } else { " short" },
+            .Items { found, max, .. } => if max is .Some(m) && found > m { " many" } else { " few" },
+            .Pattern { format, .. } => if format.is_empty() { " pattern" } else { " $format" }, .Choice { .. } => " choice",
+            .Rule { says, .. } => if says.is_empty() { " rule" } else { " check" },
+        })
+        let before = seen.lookup(key) ?? 0
+        seen.insert(key, before + 1)
+    }
+    seen
+}
+
+priv fn comes_up(seen: Map<str, u64>, least: u64, keys: [str]) {
+    for key in keys {
+        let n = seen.lookup(key) ?? 0
+        if n < least { let _ = dbg("$key $n"); assert false }
+    }
+}
+
+test "each rule of a struct gets broken" {
+    comes_up(seen_in<Question>(1500), 2, [" kind", "+ unknown", ".number missing", ".number twice", ".number range", ".number broken", ".number kind", ".restsOn many", ".restsOn kind", ".restsOn# range", ".options few", ".options many", ".options# kind", ".options#.text short", ".options#.text long", ".options#.level choice", ".options#+ unknown", ".options#.level missing", ".picked choice", ".note range", ".note kind"])
+}
+
+test "each rule of maps, defaults and types gets broken" {
+    comes_up(seen_in<Scores>(1500), 2, [".by_name few", ".by_name many", ".by_name kind", ".by_name missing", ".lists kind", ".parts kind"])
+    comes_up(seen_in<Server>(1500), 2, [".count range", ".name short", ".name long", ".secure kind", ".share range", ".port range", ".level choice", ".host missing", ".tags many", ".note range"])
+    comes_up(seen_in<Ruled>(1000), 1, [".even# rule", ".grid few", ".grid many", ".one range"])
+}
+
+test "each rule of enums, formats and checks gets broken" {
+    comes_up(seen_in<Shape>(1000), 2, [" choice", ".Circle.r range", ".Circle.colour long", ".Circle.r missing", ".Circle+ unknown", ".pair.1 range", ".pair.0 kind", ".Group.all kind"])
+    comes_up(seen_in<Stamps>(500), 10, [".day date", ".at date-time", ".from email", ".link uri", ".id uuid"])
+    comes_up(seen_in<Plan>(800), 2, [".size check", ".size range", ".short name check", ".page check", ".long check"])
+    comes_up(seen_in<Span>(200), 10, [" check", ".to range"])
+    comes_up(seen_in<Shares>(500), 3, [".small range", ".mixed range", ".up range", ".one range", ".any kind"])
+    comes_up(seen_in<Loose>(300), 3, [".word pattern", ".word long", ".codes# pattern"])
+}
+
+test "a long list doesn't hide the short field beside it" {
+    let seen = seen_in<Stock>(40)
+    assert (seen.lookup(".goods#.name long") ?? 0) > 0 && (seen.lookup(".goods few") ?? 0) + (seen.lookup(".goods many") ?? 0) > 0
+}
+
+test "what is next to a limit is what comes up" {
+    let (least, most) = (false, false)
+    for seed in 0..300 {
+        let t = std.tape.fresh(seed)
+        let b = ruled.draw_broken<Limited>(mut t)
+        if b.json.contains("\"n\":6") { most = true }
+        if b.json.contains("\"n\":-1") { least = true }
+        let u = std.tape.fresh(seed)
+        let _ = ruled.draw_broken<Wide>(mut u).json.contains("18446744073709551616")
+    }
+    assert least && most
+}

@@ -48,6 +48,8 @@ priv fn decimal_shape(limits: Limits) -> std.json.Value {
     o.push("type", words("number"))
     if limits.min is .Some(n) { o.push("minimum", number(n)) }
     if limits.max is .Some(n) { o.push("maximum", number(n)) }
+    if limits.least is .Some(x) { o.push("minimum", .Number { value: std.json.Number { text: bare(x) } }) }
+    if limits.greatest is .Some(x) { o.push("maximum", .Number { value: std.json.Number { text: bare(x) } }) }
     push_number_example(mut o, limits)
     o.finish()
 }
@@ -58,6 +60,7 @@ priv fn text_shape(limits: Limits) -> std.json.Value {
     if limits.min_len is .Some(n) { o.push("minLength", count(n)) }
     if limits.max_len is .Some(n) { o.push("maxLength", count(n)) }
     if limits.pattern is .Some(p) { o.push("pattern", words(p.text)) }
+    if !limits.format.is_empty() { o.push("format", words(limits.format)) }
     if !limits.example.is_empty() { o.push("examples", listed([words(limits.example)])) }
     o.finish()
 }
@@ -68,6 +71,15 @@ priv fn list_shape(item: std.json.Value, limits: Limits) -> std.json.Value {
     o.push("items", item)
     if limits.min_items is .Some(n) { o.push("minItems", count(n)) }
     if limits.max_items is .Some(n) { o.push("maxItems", count(n)) }
+    o.finish()
+}
+
+priv fn map_shape(value: std.json.Value, limits: Limits) -> std.json.Value {
+    let o = std.json.object()
+    o.push("type", words("object"))
+    o.push("additionalProperties", value)
+    if limits.min_entries is .Some(n) { o.push("minProperties", count(n)) }
+    if limits.max_entries is .Some(n) { o.push("maxProperties", count(n)) }
     o.finish()
 }
 
@@ -110,18 +122,55 @@ priv fn documented(shape: std.json.Value, doc: str) -> std.json.Value {
     o.finish()
 }
 
-/// Ends the description of the type `name`.
-pub fn ruled.internal.leave(name: str, props: std.json.Value, required: [str], open: bool, doc: str, mut d: Describer) -> std.json.Value {
-    let _ = ruled.internal.take<str>(mut d.around)
+/// An object with these fields.
+pub fn ruled.internal.fields(props: std.json.Value, required: [str], open: bool, doc: str) -> std.json.Value {
     let o = std.json.object()
     o.push("type", words("object"))
     o.push("properties", props)
     if required.len > 0 { o.push("required", listed([words(r) for r in required])) }
     if !open { o.push("additionalProperties", .Bool { value: false }) }
-    let made = documented(o.finish(), doc)
-    if !d.looped.contains(name) { return made }
+    documented(o.finish(), doc)
+}
+
+/// An enum that has a variant with fields: the names of those without, and then each of the others as an object.
+pub fn ruled.internal.either(names: [str], full: [bool], shapes: [std.json.Value], doc: str) -> std.json.Value {
+    let ways: Vec<std.json.Value> = []
+    let bare = [names[i].clone() for i in 0..names.len if !full[i]]
+    if bare.len() > 0 { ways.push(ruled.internal.choice(bare, "")) }
+    let at: u64 = 0
+    for i in 0..names.len {
+        if !full[i] { continue }
+        let props = std.json.object()
+        props.push(names[i], shapes[at])
+        ways.push(ruled.internal.fields(props.finish(), [names[i].clone()], false, ""))
+        at += 1
+    }
+    let o = std.json.object()
+    o.push("oneOf", listed(ways))
+    documented(o.finish(), doc)
+}
+
+/// A shape with one more word about it, which is JSON as text. An empty text adds nothing.
+priv fn with(shape: std.json.Value, key: str, json: str, in_list: bool) -> std.json.Value {
+    if json.is_empty() { return shape.clone() }
+    let .Object { keys, values } = shape else { return shape.clone() }
+    let value = std.json.Value.parse(json) catch { std.json.Bad { .. } => give_up<std.json.Value>() }
+    let o = std.json.object()
+    for i in 0..keys.len() { o.push(keys[i], values[i]) }
+    o.push(key, if in_list { listed([value]) } else { value })
+    o.finish()
+}
+
+/// The default number `at` of a type. Its constant holds each as JSON, or as an empty text where it says nothing.
+pub fn ruled.internal.with_default(shape: std.json.Value, values: Vec<str>, at: u64) -> std.json.Value { with(shape, "default", values[at], false) }
+pub fn ruled.internal.with_example(shape: std.json.Value, json: str) -> std.json.Value { with(shape, "examples", json, true) }
+
+/// Ends the description of the type `name`.
+pub fn ruled.internal.leave(name: str, made: std.json.Value, mut d: Describer) -> std.json.Value {
+    let _ = ruled.internal.take<str>(mut d.around)
+    if !d.looped.contains(name) { return made.clone() }
     d.names.push(name.clone())
-    d.shapes.push(made)
+    d.shapes.push(made.clone())
     ruled.internal.ref_to(name)
 }
 

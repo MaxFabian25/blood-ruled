@@ -1,0 +1,67 @@
+/// Maps from a text to any other type.
+namespace tests
+
+@derive(ruled.Rules)
+pub struct Scores {
+    @ruled.Rules(min_entries: 1, max_entries: 3, max: 10) pub by_name: Map<str, u8>,
+    pub lists: Map<str, Vec<Number>>,
+    @ruled.Rules(not_null, max_entries: 200) pub parts: Option<Map<str, Choice>>,
+    @ruled.Rules(max_items: 4, max_entries: 5, max_len: 2) pub deep: Vec<Map<str, Map<str, str>>>,
+}
+
+@derive(ruled.Rules, Eq, Show)
+pub struct Menu { pub items: Map<str, Menu>, @ruled.Rules(max_entries: 300) pub more: Map<str, Option<Menu>> }
+
+@derive(std.Json)
+struct Plain { by_name: Map<str, u8> }
+
+test "a map is read, and its mistakes name the key" {
+    let s = ruled.decode<Scores>(r#"{"by_name":{"b":1,"a":10},"lists":{"x":[],"":[1,9999]},"deep":[{"a":{"b":"cd"}},{}]}"#)?
+    assert s.by_name.len() == 2 && s.by_name.get("a")? == 10 && s.lists.get("")?.len() == 2 && s.parts is .None && s.deep[0].get("a")?.get("b")? == "cd"
+    let said = mistakes<Scores>(r#"{"by_name":{"a":11,"b.c":"x","d":1,"e":1},"lists":{"x":[1,0],"y":1},"parts":{"p":{"level":"low","text":""}},"deep":[{"a":{"b":"cde"}}]}"#)
+    assert said == "by_name: expected 1 to 3 entries, found 4\nby_name.a: expected a number from 0 to 10\nby_name[\"b.c\"]: expected a number\nlists.x[1]: expected a number from 1 to 9999\nlists.y: expected a list\nparts.p.text: expected 1 to 8 characters, found 0\ndeep[0].a.b: expected at most 2 characters, found 3"
+    assert mistakes<Scores>(r#"{"by_name":{},"lists":[],"deep":[],"parts":null}"#) == "by_name: expected 1 to 3 entries, found 0\nlists: expected an object\nparts: expected an object"
+}
+
+test "a key that is there twice is a mistake, also when its values are fine" {
+    assert mistakes<Scores>(r#"{"by_name":{"a":1,"a":2},"lists":{},"deep":[]}"#) == "by_name.a: is there more than once"
+}
+
+test "a map in the schema" {
+    let p = Scores.json_schema().get("properties")?
+    assert p.get("by_name")?.encode() == r#"{"type":"object","additionalProperties":{"type":"integer","minimum":0,"maximum":10},"minProperties":1,"maxProperties":3}"#
+    assert p.get("lists")?.encode() == r#"{"type":"object","additionalProperties":{"type":"array","items":{"type":"integer","minimum":1,"maximum":9999}}}"#
+    assert p.get("deep")?.encode() == r#"{"type":"array","items":{"type":"object","additionalProperties":{"type":"object","additionalProperties":{"type":"string","maxLength":2}},"maxProperties":5},"maxItems":4}"#
+    assert Menu.json_schema().get("$$defs")?.get("tests.Menu")?.get("properties")?.get("items")?.encode() == r##"{"type":"object","additionalProperties":{"$ref":"#/$defs/tests.Menu"}}"##
+}
+
+test "std.json and this package write a map the same way" {
+    let text = r#"{"by_name":{"b":1,"a":2}}"#
+    let p = std.json.decode<Plain>(text)?
+    let s = Scores { by_name: p.by_name.clone(), lists: Map.new(), parts: .None, deep: [] }
+    assert std.json.encode(s).starts_with(text[0..text.len() - 1]) && std.json.encode(p) == text
+}
+
+test "scores" (seed: u64, mut t: std.Tape) { let _ = seed; let s = std.Draw.draw<Scores>(mut t); let text = std.json.encode(s); assert std.json.encode(ruled.decode<Scores>(text)?) == text }
+test "menus" (seed: u64, mut t: std.Tape) { let _ = seed; let m = std.Draw.draw<Menu>(mut t); assert ruled.decode<Menu>(std.json.encode(m))? == m }
+
+test "both ends of the number of entries come up, and menus stay small" {
+    let (least, most, none, full, deep) = (0u64, 0u64, 0u64, 0u64, false)
+    for seed in 0..200 {
+        let t = std.tape.fresh(seed)
+        let s = std.Draw.draw<Scores>(mut t)
+        if s.by_name.len() == 1 { least += 1 }
+        if s.by_name.len() == 3 { most += 1 }
+        if s.parts is .Some(p) { if p.is_empty() { none += 1 }; if p.len() == 200 { full += 1 } }
+        let u = std.tape.fresh(seed)
+        let m = std.Draw.draw<Menu>(mut u)
+        assert u.at < 20000
+        if m.items.len() > 0 && std.json.encode(m).contains("{\"items\":{\"a\":{\"items\":{\"a\"") { deep = true }
+    }
+    assert least > 30 && most > 30 && none > 5 && full > 5 && deep
+}
+
+test "zeros give the simplest map" {
+    let t = std.tape.zeros()
+    assert std.json.encode(std.Draw.draw<Scores>(mut t)) == r#"{"by_name":{"a":0},"lists":{},"deep":[]}"#
+}

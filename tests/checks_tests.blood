@@ -1,0 +1,87 @@
+/// A function of the user's own that says whether a value is right.
+namespace tests
+
+fn is_prime(n: u16) -> bool {
+    if n < 2 { return false }
+    for i in 2..n { if i.to_u64() * i.to_u64() > n.to_u64() { break }; if n % i == 0 { return false } }
+    true
+}
+fn no_space(s: str) -> bool { !s.contains(" ") }
+fn in_order(s: Span) -> bool { s.from <= s.to }
+fn is_right(a: Answer) -> bool { match a { .Yes { score } => score > 50, _ => true } }
+fn is_odd_page(n: Number) -> bool { let x: u16 = n; x % 2 == 1 }
+fn has_long(s: Span) -> bool { s.to - s.from > 200 }
+fn is_far(l: Lonely) -> bool { l.n == 77 }
+
+@derive(ruled.Rules, Copy, Eq, Show)
+@ruled.Rules(check: in_order, says: "has to begin before it ends", example: "{\"from\":1,\"to\":2}")
+pub struct Span { pub from: u8, @ruled.Rules(min: 2) pub to: u8 }
+
+@derive(ruled.Rules, Copy, Eq, Show)
+@ruled.Rules(check: is_right, says: "a yes needs more than 50", example: "\"No\"")
+pub enum Answer { No, Yes { @ruled.Rules(max: 100) score: u8 } }
+
+@derive(ruled.Rules, Eq, Show)
+pub struct Plan {
+    @ruled.Rules(check: is_prime, says: "has to be a prime number", example: "7", max: 1000) pub size: u16,
+    @ruled.Rules(check: no_space, says: "may not have a space", example: "ab", max_len: 4, rename: "short name") pub name: str = "x",
+    @ruled.Rules(check: is_odd_page, says: "has to be odd", example: "3") pub page: Number,
+    @ruled.Rules(check: has_long, says: "has to be long", example: "{\"from\":1,\"to\":255}") pub long: Span,
+    pub spans: Vec<Span>,
+    pub answers: Map<str, Answer>,
+}
+
+/// A check that lets in so little that test data falls back on the example.
+@derive(ruled.Rules, Copy, Eq, Show)
+@ruled.Rules(check: is_far, says: "has to be 77", example: "{\"n\":77}")
+pub struct Lonely { pub n: u64 }
+
+test "a check speaks with its own words, at its own place" {
+    let good = r#"{"size":7,"short name":"ab","page":9999,"long":{"from":0,"to":201},"spans":[{"from":2,"to":2}],"answers":{"a":"No","b":{"Yes":{"score":51}}}}"#
+    assert mistakes<Plan>(good) == "none"
+    let bad = r#"{"size":9,"short name":"a b","page":2,"long":{"from":1,"to":9},"spans":[{"from":2,"to":2},{"from":3,"to":2}],"answers":{"b":{"Yes":{"score":50}}}}"#
+    assert mistakes<Plan>(bad) == "size: has to be a prime number\nshort name: may not have a space\npage: has to be odd\nlong: has to be long\nspans[1]: has to begin before it ends\nanswers.b: a yes needs more than 50".replace("short name:", "[\"short name\"]:")
+}
+
+test "a check isn't asked about a value that breaks another rule" {
+    assert mistakes<Span>(r#"{"from":9,"to":1}"#) == "to: expected a number from 2 to 255"
+    assert mistakes<Plan>(r#"{"size":1001,"page":0,"long":{"from":3,"to":2},"spans":[],"answers":{}}"#) == "size: expected a number from 0 to 1000\npage: expected a number from 1 to 9999\nlong: has to begin before it ends"
+}
+
+test "a program can tell a check from other mistakes" {
+    let r = try ruled.decode<Span>(r#"{"from":9,"to":2}"#)
+    let .Err(e) = r else { assert false; return }
+    assert e.issues.len() == 1 && e.issues[0].path.is_empty() && e.issues[0].problem is .Rule { name, says } && name == "Span" && says == "has to begin before it ends"
+    let p = try ruled.decode<Plan>(r#"{"size":9,"page":1,"long":{"from":0,"to":201},"spans":[],"answers":{}}"#)
+    let .Err(f) = p else { assert false; return }
+    assert f.issues[0].problem is .Rule { name, .. } && name == "size"
+}
+
+test "the schema can't state a check, and shows the example" {
+    assert Span.json_schema().get("examples")?.encode() == r#"[{"from":1,"to":2}]"#
+    assert Answer.json_schema().get("examples")?.encode() == "[\"No\"]"
+    let p = Plan.json_schema().get("properties")?
+    assert p.get("size")?.encode() == r#"{"type":"integer","minimum":0,"maximum":1000,"examples":[7]}"#
+    assert p.get("long")?.get("examples")?.encode() == r#"[{"from":1,"to":255}]"#
+}
+
+test "plans" (seed: u64, mut t: std.Tape) { let _ = seed; let p = std.Draw.draw<Plan>(mut t); assert ruled.decode<Plan>(std.json.encode(p))? == p }
+
+test "what is drawn for a check is more than its example" {
+    let (sizes, spans, scores): (Set<u16>, Set<str>, Set<str>) = (Set.new(), Set.new(), Set.new())
+    for seed in 0..200 {
+        let t = std.tape.fresh(seed)
+        let p = std.Draw.draw<Plan>(mut t)
+        let _ = (sizes.insert(p.size), spans.insert(std.json.encode(p.long)))
+        let u = std.tape.fresh(seed)
+        let _ = scores.insert(std.json.encode(std.Draw.draw<Answer>(mut u)))
+        let w = std.tape.fresh(seed)
+        assert std.Draw.draw<Lonely>(mut w).n == 77
+    }
+    assert sizes.len() > 50 && spans.len() > 5 && scores.len() > 20
+}
+
+test "zeros end" {
+    let t = std.tape.zeros()
+    assert mistakes<Plan>(std.json.encode(std.Draw.draw<Plan>(mut t))) == "none"
+}

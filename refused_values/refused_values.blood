@@ -1,0 +1,40 @@
+/// Defaults and examples that the derive can't judge, because only running code can ask a list or a `check`. Blood works each
+/// out while compiling and refuses the constant that holds them. `tests/refused.test.ts` compiles this folder, and expects
+/// that of each type here but `Fine`.
+namespace refused_values
+
+fn is_late(d: Daily) -> bool { d.hour > 20 }
+fn is_big(n: u8) -> bool { n > 100 }
+
+@derive(ruled.Rules)
+struct LongList { @ruled.Rules(max_items: 1) a: Vec<u8> = [1, 2] }
+
+@derive(ruled.Rules)
+struct HighInside { @ruled.Rules(max: 3) a: Option<u8> = .Some(4) }
+
+@derive(ruled.Rules)
+struct NotNull { @ruled.Rules(not_null) a: Option<u8> = .Some(4) }
+
+@derive(ruled.Rules)
+struct NoMap { @ruled.Rules(min_entries: 1) a: Map<str, u8> = Map.new() }
+
+@derive(ruled.Rules)
+struct Unchecked { @ruled.Rules(check: is_big, says: "has to be big", example: "101") a: u8 = 9 }
+
+@derive(ruled.Rules)
+enum UncheckedInVariant { A { @ruled.Rules(check: is_big, says: "has to be big", example: "101") a: u8 = 9 } }
+
+@derive(ruled.Rules)
+struct WrongSample { @ruled.Rules(check: is_big, says: "has to be big", example: "99") a: u8 }
+
+@derive(ruled.Rules)
+@ruled.Rules(check: is_late, says: "has to be late", example: "{\"hour\":3}")
+struct Daily { hour: u8 }
+
+@derive(ruled.Rules)
+@ruled.Rules(check: is_noted, says: "has to be noted", example: "{\"hours\":3}")
+struct NoSuchField { hour: u8 }
+fn is_noted(d: NoSuchField) -> bool { d.hour > 2 }
+
+@derive(ruled.Rules)
+struct Fine { @ruled.Rules(check: is_big, says: "has to be big", example: "101") a: u8 = 109, b: Vec<u8> = [] }

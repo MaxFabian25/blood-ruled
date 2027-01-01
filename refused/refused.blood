@@ -6,6 +6,9 @@ type Even = u32 where self % 2 == 0
 type Name = str where self.len() >= 1
 type Low = u16 where self <= 9
 
+fn is_fine(n: u8) -> bool { n > 3 }
+fn is_one(t: NoExampleOfType) -> bool { t.a == 1 }
+
 // a: `min: 5` is more than `max: 4`, so no value would fit
 @derive(ruled.Rules)
 struct Crossed { @ruled.Rules(min: 5, max: 4) a: u8 }
@@ -70,17 +73,9 @@ struct UnreadText { a: Name }
 @derive(ruled.Rules)
 struct SameName { a: u8, @ruled.Rules(rename: "a") b: u8 }
 
-// a: a field with a default isn't supported yet
+// a: a type with a rule can stand alone, in a `Vec`, in a `Map` from `str` or in an `Option`
 @derive(ruled.Rules)
-struct Default { a: u8 = 1 }
-
-// B: a variant with fields isn't supported yet
-@derive(ruled.Rules)
-enum Full { A, B(u8) }
-
-// a: a type with a rule can stand alone, in a `Vec` or in an `Option`
-@derive(ruled.Rules)
-struct InMap { a: Map<str, Low> }
+struct OddKey { a: Map<u8, Low> }
 
 // a: `min_len`, `max_len` and `pattern` are about a text
 @derive(ruled.Rules)
@@ -155,3 +150,133 @@ struct Twice { @ruled.Rules(pattern: "a**", example: "a") a: str }
 // a: a `{` that isn't a number of times, as in `{2,5}`, needs a `\` before it
 @derive(ruled.Rules)
 struct Brace { @ruled.Rules(pattern: "a{x}", example: "a{x}") a: str }
+
+// a: the default `9` breaks the rules beside it
+@derive(ruled.Rules)
+struct HighDefault { @ruled.Rules(max: 8) a: u8 = 9 }
+
+// a: the default `-1` breaks the rules beside it
+@derive(ruled.Rules)
+struct LowDefault { @ruled.Rules(min: 0) a: i64 = -1 }
+
+// a: the default `18446744073709551615` breaks the rules beside it
+@derive(ruled.Rules)
+struct HugeDefault { @ruled.Rules(max: 8) a: u64 = 18446744073709551615 }
+
+// a: the default `` breaks the rules beside it
+@derive(ruled.Rules)
+struct ShortDefault { @ruled.Rules(min_len: 1) a: str = "" }
+
+// a: the default `B` breaks the rules beside it
+@derive(ruled.Rules)
+struct OddDefault { @ruled.Rules(pattern: "^[a-z]$$", example: "a") a: str = "B" }
+
+// a: the default `today` breaks the rules beside it
+@derive(ruled.Rules)
+struct NoDate { @ruled.Rules(format: "date") a: str = "today" }
+
+// a: the default `0.1` breaks the rules beside it
+@derive(ruled.Rules)
+struct SmallDefault { @ruled.Rules(min_decimal: "0.2") a: f64 = 0.1 }
+
+// a: the default `1.5` breaks the rules beside it
+@derive(ruled.Rules)
+struct HalfDefault { @ruled.Rules(max: 1) a: f64 = 1.5 }
+
+// a: in a variant, a default has to be a number, a text, `true` or `false`
+@derive(ruled.Rules)
+enum ListInVariant { A { a: Vec<u8> = [] } }
+
+// a: `min_decimal` is about an `f64`
+@derive(ruled.Rules)
+struct WholeDecimal { @ruled.Rules(min_decimal: "1") a: u8 }
+
+// a: `max_decimal` and `max` say the same twice
+@derive(ruled.Rules)
+struct BothLimits { @ruled.Rules(max: 1, max_decimal: "0.5") a: f64 }
+
+// a: `min_decimal: "half"` is no number
+@derive(ruled.Rules)
+struct NoDecimal { @ruled.Rules(min_decimal: "half") a: f64 }
+
+// a: `max_decimal: "1e999"` is no number that an `f64` can hold
+@derive(ruled.Rules)
+struct EndlessDecimal { @ruled.Rules(max_decimal: "1e999") a: f64 }
+
+// a: the least value is more than the greatest
+@derive(ruled.Rules)
+struct CrossedDecimals { @ruled.Rules(min_decimal: "0.5", max: 0) a: f64 }
+
+// a: `example: ".1"` breaks the rules beside it
+@derive(ruled.Rules)
+struct SmallExample { @ruled.Rules(min_decimal: "0.2", example: ".1") a: f64 }
+
+// a: `min_entries` and `max_entries` are about a map
+@derive(ruled.Rules)
+struct EntriesOnList { @ruled.Rules(max_entries: 1) a: Vec<u8> }
+
+// a: `min_items` and `max_items` are about a list
+@derive(ruled.Rules)
+struct ItemsOnMap { @ruled.Rules(max_items: 1) a: Map<str, u8> }
+
+// a: `min_entries: 3` is more than `max_entries: 2`
+@derive(ruled.Rules)
+struct CrossedEntries { @ruled.Rules(min_entries: 3, max_entries: 2) a: Map<str, u8> }
+
+// a: with `min_entries: 1`, each value holds another one
+@derive(ruled.Rules)
+struct NoEndOfMaps { @ruled.Rules(min_entries: 1) a: Map<str, NoEndOfMaps> }
+
+// a: `format: "ipv4"` isn't one of those that reading can check: date, date-time, email, uri, uuid
+@derive(ruled.Rules)
+struct OtherFormat { @ruled.Rules(format: "ipv4") a: str }
+
+// a: `format` is about a text
+@derive(ruled.Rules)
+struct FormatOnNumber { @ruled.Rules(format: "date") a: u8 }
+
+// a: a `format` with a least or greatest length needs an `example: ".."`
+@derive(ruled.Rules)
+struct ShortMail { @ruled.Rules(format: "email", max_len: 9) a: str }
+
+// a: `example: "2023-02-29"` doesn't have the format `date`
+@derive(ruled.Rules)
+struct NoSuchDay { @ruled.Rules(format: "date", example: "2023-02-29") a: str }
+
+// a: a `check` needs `says: ".."` beside it
+@derive(ruled.Rules)
+struct NoWords { @ruled.Rules(check: is_fine, example: "4") a: u8 }
+
+// a: `says` holds the words for a `check`, and there is none
+@derive(ruled.Rules)
+struct OnlyWords { @ruled.Rules(says: "no") a: u8 }
+
+// a: a `check` needs an `example: ".."` that it accepts
+@derive(ruled.Rules)
+struct NoExampleOfCheck { @ruled.Rules(check: is_fine, says: "no") a: u8 }
+
+// a `check` needs an `example: ".."` that it accepts, as JSON
+@derive(ruled.Rules)
+@ruled.Rules(check: is_one, says: "no")
+struct NoExampleOfType { a: u8 }
+
+// an `example` of a whole type belongs to its `check`
+@derive(ruled.Rules)
+@ruled.Rules(example: "{}")
+struct ExampleAlone { a: u8 }
+
+// A: `min` can't stand on a variant, which takes `rename` and `open` only
+@derive(ruled.Rules)
+enum OnFullVariant { @ruled.Rules(min: 3) A(u8) }
+
+// A: `open` can't stand on a variant, which takes `rename` only
+@derive(ruled.Rules)
+enum OpenUnit { @ruled.Rules(open) A }
+
+// a: `min: 5` is more than `max: 4`, so no value would fit
+@derive(ruled.Rules)
+enum CrossedInVariant { A { @ruled.Rules(min: 5, max: 4) a: u8 } }
+
+// a: `min_entries` goes up to 100000
+@derive(ruled.Rules)
+struct TooMany { @ruled.Rules(min_entries: 100001) a: Map<str, u8> }

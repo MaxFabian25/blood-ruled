@@ -1,0 +1,387 @@
+/// Formats of texts, as JSON Schema names them. Each check is the whole grammar that the name stands for in draft 2020-12,
+/// so reading refuses exactly what the schema promises to refuse.
+///
+/// - `date` and `date-time`: RFC 3339, section 5.6. A second 60 is read only where a leap second can be, in the last minute
+///   of a month in UTC.
+/// - `email`: a `Mailbox` of RFC 5321, section 4.1.2. Its only registered address literals are IPv4 and IPv6.
+/// - `uri`: a `URI` of RFC 3986, so with a scheme, and without characters outside ASCII.
+/// - `uuid`: RFC 4122, in either case and of every version.
+namespace ruled
+
+const FORMATS: [str; 5] = ["date", "date-time", "email", "uri", "uuid"]
+
+priv fn has_format(format: str, s: str) -> bool {
+    match format {
+        "date" => is_date(s),
+        "date-time" => is_date_time(s),
+        "email" => is_email(s),
+        "uri" => is_uri(s),
+        "uuid" => (try std.Uuid.parse(s)) is .Ok(_),
+        _ => false,
+    }
+}
+
+priv fn format_words(format: str) -> str {
+    match format {
+        "date" => "expected a date, such as 2027-01-31",
+        "date-time" => "expected a date with a time and a zone, such as 2027-01-31T09:30:00Z",
+        "email" => "expected an email address",
+        "uri" => "expected a URI, such as https://example.com/a",
+        "uuid" => "expected a UUID, such as 6ba7b810-9dad-11d1-80b4-00c04fd430c8",
+        _ => "expected another format",
+    }
+}
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+priv fn is_hex(c: u8) -> bool { is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') }
+
+priv fn is_ascii(s: str) -> bool {
+    let b: [u8] = s
+    for c in b { if c > 127 { return false } }
+    true
+}
+
+/// Whether `c` is one of the characters in `all`.
+priv fn is_one_of(c: u8, all: str) -> bool {
+    let b: [u8] = all
+    for one in b { if one == c { return true } }
+    false
+}
+
+priv fn is_date(s: str) -> bool { (try std.time.parse_date(s)) is .Ok(_) }
+
+/// The two digits at `at`, or `None`.
+priv fn two_digits(b: [u8], at: u64) -> Option<i64> {
+    if at + 2 > b.len || !is_digit(b[at]) || !is_digit(b[at + 1]) { return .None }
+    .Some((b[at] - '0').to_i64() * 10 + (b[at + 1] - '0').to_i64())
+}
+
+/// The hours and minutes at `at`, such as `23:59`, in minutes.
+priv fn clock(b: [u8], at: u64) -> Option<i64> {
+    let .Some(h) = two_digits(b, at) else { return .None }
+    if at + 3 > b.len || b[at + 2] != ':' { return .None }
+    let .Some(m) = two_digits(b, at + 3) else { return .None }
+    if h > 23 || m > 59 { .None } else { .Some(h * 60 + m) }
+}
+
+priv fn is_date_time(s: str) -> bool {
+    if !is_ascii(s) || s.len() < 20 { return false }
+    let day = std.time.parse_date(s[0..10]) catch { std.Malformed { .. } => return false }
+    let b: [u8] = s
+    if b[10] != 'T' && b[10] != 't' { return false }
+    let .Some(minutes) = clock(b, 11) else { return false }
+    if b[16] != ':' { return false }
+    let .Some(second) = two_digits(b, 17) else { return false }
+    if second > 60 { return false }
+    let at: u64 = 19
+    if b[at] == '.' {
+        at += 1
+        let first = at
+        while at < b.len && is_digit(b[at]) { at += 1 }
+        if at == first || at == b.len { return false }
+    }
+    let offset: i64 = 0
+    if b[at] == '+' || b[at] == '-' {
+        let .Some(size) = clock(b, at + 1) else { return false }
+        if b[at] == '-' { offset = -size } else { offset = size }
+        at += 6
+    } else if b[at] == 'Z' || b[at] == 'z' { at += 1 } else { return false }
+    if at != b.len { return false }
+    if second < 60 { return true }
+    // In UTC, so the day can be the one before or after.
+    let utc = minutes - offset
+    let days: i64 = if utc < 0 { -1 } else if utc >= 1440 { 1 } else { 0 }
+    if utc - days * 1440 != 1439 { return false }
+    // The year 9999 ends the calendar that a date can write.
+    let .Some(next) = std.time.add_days_checked(day, days + 1) else { return false }
+    let n: u8 = next.day
+    n == 1
+}
+
+/// The end of the number from 0 to 255 at `at`, or `at` when there is none. RFC 3986 allows no zero in front.
+priv fn octet_end(b: [u8], at: u64, zeros: bool) -> u64 {
+    let end = at
+    let n: u64 = 0
+    while end < b.len && end < at + 3 && is_digit(b[end]) { n = n * 10 + (b[end] - '0').to_u64(); end += 1 }
+    if n > 255 || (!zeros && end > at + 1 && b[at] == '0') { at } else { end }
+}
+
+priv fn is_ipv4(b: [u8], zeros: bool) -> bool {
+    let at: u64 = 0
+    for i in 0..4 {
+        if i > 0 { if at == b.len || b[at] != '.' { return false }; at += 1 }
+        let end = octet_end(b, at, zeros)
+        if end == at { return false }
+        at = end
+    }
+    at == b.len
+}
+
+/// An IPv6 address. Beside a `::` it has at most `most` groups of 16 bits: 7 in RFC 3986, and 6 in RFC 5321, where `::` stands
+/// for two or more.
+priv fn is_ipv6(b: [u8], most: u64, zeros: bool) -> bool {
+    let groups: u64 = 0
+    let gap = false
+    let at: u64 = 0
+    if b.len >= 2 && b[0] == ':' && b[1] == ':' { gap = true; at = 2 }
+    while at < b.len {
+        let end = at
+        while end < b.len && end < at + 4 && is_hex(b[end]) { end += 1 }
+        if end < b.len && b[end] == '.' {
+            if !is_ipv4(b[at..], zeros) { return false }
+            groups += 2
+            at = b.len
+            break
+        }
+        if end == at { return false }
+        groups += 1
+        at = end
+        if at == b.len { break }
+        if b[at] != ':' { return false }
+        at += 1
+        if at < b.len && b[at] == ':' {
+            if gap { return false }
+            gap = true
+            at += 1
+        } else if at == b.len { return false }
+    }
+    if gap { groups <= most } else { groups == 8 }
+}
+
+/// Where `b` has the byte `c` first, from `at` on, or its end.
+priv fn index_of(b: [u8], c: u8, from: u64) -> u64 {
+    let at = from
+    while at < b.len && b[at] != c { at += 1 }
+    at
+}
+
+/// Parts between dots, none of them empty, each made of what `part` accepts.
+priv fn is_dotted(b: [u8], part: fn([u8]) -> bool) -> bool {
+    let at: u64 = 0
+    loop {
+        let end = index_of(b, '.', at)
+        if !part(b[at..end]) { return false }
+        if end == b.len { return true }
+        at = end + 1
+    }
+}
+
+priv fn is_atom(b: [u8]) -> bool {
+    for c in b { if !(is_letter(c) || is_digit(c) || is_one_of(c, "!#$$%&'*+-/=?^_`{|}~")) { return false } }
+    b.len > 0
+}
+
+priv fn is_label(b: [u8]) -> bool {
+    for c in b { if !(is_letter(c) || is_digit(c) || c == '-') { return false } }
+    b.len > 0 && b[0] != '-' && b[b.len - 1] != '-'
+}
+
+priv fn is_email(s: str) -> bool {
+    let b: [u8] = s
+    let at: u64 = 0
+    if b.len > 0 && b[0] == '"' {
+        at = 1
+        while at < b.len && b[at] != '"' {
+            if b[at] == '\\' { at += 1 }
+            if at == b.len || b[at] < ' ' || b[at] > '~' { return false }
+            at += 1
+        }
+        if at == b.len { return false }
+        at += 1
+    } else {
+        at = index_of(b, '@', 0)
+        if !is_dotted(b[0..at], is_atom) { return false }
+    }
+    if at == b.len || b[at] != '@' { return false }
+    let domain = b[at + 1..]
+    if domain.len == 0 || domain[0] != '[' { return is_dotted(domain, is_label) }
+    if domain[domain.len - 1] != ']' { return false }
+    let inside = domain[1..domain.len - 1]
+    if inside.len > 5 && is_same_word(inside[0..5], "ipv6:") { is_ipv6(inside[5..], 6, true) } else { is_ipv4(inside, true) }
+}
+
+/// Whether `b` is `word`, which is in lower case, in either case.
+priv fn is_same_word(b: [u8], word: str) -> bool {
+    let w: [u8] = word
+    if b.len != w.len { return false }
+    for i in 0..b.len { if b[i] != w[i] && !(is_letter(b[i]) && (b[i] | 32) == w[i]) { return false } }
+    true
+}
+
+/// Whether each character of `b` is unreserved, a `%` with two hexadecimal digits, or one of `more`.
+priv fn is_uri_text(b: [u8], more: str) -> bool {
+    let at: u64 = 0
+    while at < b.len {
+        let c = b[at]
+        if c == '%' {
+            if at + 2 >= b.len || !is_hex(b[at + 1]) || !is_hex(b[at + 2]) { return false }
+            at += 3
+            continue
+        }
+        if !(is_letter(c) || is_digit(c) || is_one_of(c, "-._~") || is_one_of(c, more)) { return false }
+        at += 1
+    }
+    true
+}
+
+const SUB_DELIMS: str = "!$$&'()*+,;="
+
+priv fn is_authority(b: [u8]) -> bool {
+    let start: u64 = 0
+    let sign = index_of(b, '@', 0)
+    if sign < b.len {
+        if !is_uri_text(b[0..sign], "$SUB_DELIMS:") { return false }
+        start = sign + 1
+    }
+    let host = b[start..]
+    let port: u64 = 0
+    if host.len > 0 && host[0] == '[' {
+        let end = index_of(host, ']', 0)
+        if end == host.len { return false }
+        let address = host[1..end]
+        if address.len > 0 && (address[0] == 'v' || address[0] == 'V') {
+            let dot = index_of(address, '.', 0)
+            if dot < 2 || dot + 1 >= address.len { return false }
+            for i in 1..dot { if !is_hex(address[i]) { return false } }
+            for c in address[dot + 1..] { if c == '%' { return false } }
+            if !is_uri_text(address[dot + 1..], "$SUB_DELIMS:") { return false }
+        } else if !is_ipv6(address, 7, false) { return false }
+        port = end + 1
+    } else {
+        port = index_of(host, ':', 0)
+        if !is_uri_text(host[0..port], SUB_DELIMS) { return false }
+    }
+    if port == host.len { return true }
+    if host[port] != ':' { return false }
+    for c in host[port + 1..] { if !is_digit(c) { return false } }
+    true
+}
+
+priv fn is_uri(s: str) -> bool {
+    let b: [u8] = s
+    let colon = index_of(b, ':', 0)
+    if colon == b.len || colon == 0 || !is_letter(b[0]) { return false }
+    for c in b[0..colon] { if !(is_letter(c) || is_digit(c) || is_one_of(c, "+-.")) { return false } }
+    let hash = index_of(b, '#', 0)
+    if hash < b.len && !is_uri_text(b[hash + 1..], "$SUB_DELIMS:@/?") { return false }
+    let rest = b[colon + 1..hash]
+    let mark = index_of(rest, '?', 0)
+    if mark < rest.len && !is_uri_text(rest[mark + 1..], "$SUB_DELIMS:@/?") { return false }
+    let way = rest[0..mark]
+    if way.len < 2 || way[0] != '/' || way[1] != '/' { return is_uri_text(way, "$SUB_DELIMS:@/") }
+    let slash = index_of(way, '/', 2)
+    is_authority(way[2..slash]) && is_uri_text(way[slash..], "$SUB_DELIMS:@/")
+}
+
+priv fn push_two(mut out: str, n: u64) {
+    if n < 10 { out.push("0") }
+    out.push("$n")
+}
+
+/// The days of the years that four digits can write, seen from 2000-01-01.
+const FIRST_DAY: i64 = -730485
+const LAST_DAY: i64 = 2921939
+
+priv fn draw_date(mut tape: std.Tape) -> str {
+    let day = whole_between(FIRST_DAY, LAST_DAY, mut tape)
+    // A leap day is too rare to come up by itself.
+    if tape.pick(8) == 7 { return "2024-02-29" }
+    std.time.format_date(std.time.civil_from_days(10957 + day))
+}
+
+priv fn draw_date_time(mut tape: std.Tape) -> str {
+    let kind = tape.pick(8)
+    if kind == 7 { return ["2016-12-31T23:59:60Z", "1998-12-31T15:59:60.5-08:00", "2017-01-01t08:59:60+09:00"][tape.pick(3)].clone() }
+    let out = draw_date(mut tape)
+    out.push(if kind == 6 { "t" } else { "T" })
+    push_two(mut out, tape.pick(24))
+    out.push(":")
+    push_two(mut out, tape.pick(60))
+    out.push(":")
+    push_two(mut out, tape.pick(60))
+    if kind == 1 || kind == 2 { out.push("."); for _ in 0..1 + tape.pick(9) { out.push("${tape.pick(10)}") } }
+    if kind >= 2 && kind <= 4 {
+        out.push(if tape.pick(2) == 0 { "+" } else { "-" })
+        push_two(mut out, tape.pick(24))
+        out.push(":")
+        push_two(mut out, tape.pick(60))
+    } else { out.push(if kind == 5 { "z" } else { "Z" }) }
+    out
+}
+
+const HEX: [str; 16] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+
+priv fn draw_uuid(mut tape: std.Tape) -> str {
+    let halves = [tape.uint_span(0, std.u64.MAX), tape.uint_span(0, std.u64.MAX)]
+    let out = ""
+    for i in 0..32 {
+        if i == 8 || i == 12 || i == 16 || i == 20 { out.push("-") }
+        out.push(HEX[(halves[i / 16] >> (60 - 4 * (i % 16))) & 15])
+    }
+    if tape.pick(4) == 3 { std.text.ascii_upper_str(out) } else { out }
+}
+
+/// From one to four of the texts in `from`, with `between` between them.
+priv fn draw_words(from: [str], between: str, mut tape: std.Tape) -> str {
+    let out = ""
+    for i in 0..1 + tape.pick(4) {
+        if i > 0 { out.push(between) }
+        out.push(from[tape.pick(from.len)])
+    }
+    out
+}
+
+const ATOMS: [str; 6] = ["a", "ada", "x1", "o'neil", "a+b", "{_}~!#$$%&*-/=?^`|"]
+const LABELS: [str; 5] = ["a", "example", "org", "7", "xn--bcher-kva"]
+
+priv fn draw_email(mut tape: std.Tape) -> str {
+    let quoted = ["\"\"", "\"a b\"", "\"a@b\"", "\"\\\"\\\\\""]
+    let literals = ["[127.0.0.1]", "[IPv6:::1]", "[IPv6:2001:db8:0:0:0:0:0:1]", "[IPv6:::ffff:192.0.2.1]"]
+    let out = if tape.pick(8) == 7 { quoted[tape.pick(4)].clone() } else { draw_words(ATOMS, ".", mut tape) }
+    out.push("@")
+    out.push(if tape.pick(8) == 7 { literals[tape.pick(4)].clone() } else { draw_words(LABELS, ".", mut tape) })
+    out
+}
+
+priv fn draw_uri(mut tape: std.Tape) -> str {
+    let schemes = ["https", "http", "urn", "mailto", "a+b-c.1"]
+    let hosts = ["a", "example.com", "", "127.0.0.1", "[::1]", "[2001:db8::7]", "[v1.a:b]", "u:p@a.org", "%C3%B8.dk"]
+    let parts = ["a", "b-c", "", "%20", "d@e:f", "1,2;3='(4)'", "..", "~x"]
+    let out = schemes[tape.pick(5)].clone()
+    out.push(":")
+    if tape.pick(4) < 3 {
+        out.push("//")
+        out.push(hosts[tape.pick(9)])
+        if tape.pick(4) == 3 { out.push(":${tape.pick(65536)}") }
+        for _ in 0..tape.pick(4) { out.push("/"); out.push(parts[tape.pick(8)]) }
+    } else {
+        // Without `//` before it, a path can't begin with two slashes, so it begins with a text.
+        out.push("a")
+        for _ in 0..tape.pick(3) { out.push("/"); out.push(parts[tape.pick(8)]) }
+    }
+    if tape.pick(4) == 3 { out.push("?a=1&b=/?") }
+    if tape.pick(4) == 3 { out.push("#top") }
+    out
+}
+
+priv fn draw_format(format: str, mut tape: std.Tape) -> str {
+    match format {
+        "date" => draw_date(mut tape),
+        "date-time" => draw_date_time(mut tape),
+        "email" => draw_email(mut tape),
+        "uri" => draw_uri(mut tape),
+        _ => draw_uuid(mut tape),
+    }
+}
+
+/// Texts that nearly have the format.
+priv fn near_format(format: str) -> Vec<str> {
+    match format {
+        "date" => ["2023-02-29", "1900-02-29", "2024-13-01", "2024-00-10", "2024-04-31", "2024-1-1", "20240101", "2024-01-01T00:00:00Z", "2024-01-01 ", "+2024-01-01"],
+        "date-time" => ["2024-01-01T00:00:00", "2024-01-01 00:00:00Z", "2024-01-01T24:00:00Z", "2024-01-01T00:60:00Z", "2016-12-31T23:58:60Z", "2016-12-30T23:59:60Z", "2024-01-01T00:00:00.Z", "2024-01-01T00:00:00+24:00", "2024-01-01T00:00:00+0100", "2023-02-29T00:00:00Z", "2024-01-01T00:00Z"],
+        "email" => ["a", "@a", "a@", "a..b@c", ".a@b", "a.@b", "a b@c", "a@b@c", "a@-b", "a@b-", "a@b..c", "a@b_c", "ø@a", "a@[256.0.0.1]", "a@[IPv6:1::2::3]", "\"a@b", "a@b "],
+        "uri" => ["", "a", "/a", "//a/b", "1a:b", ":a", "http://a b", "http://a/%2", "http://[::1", "http://[1::2::3]", "http://a:b", "http://a/ø", "http://a/\\", "http://a#b#c", "http://a/<b>"],
+        _ => ["00000000-0000-0000-0000-00000000000", "00000000-0000-0000-0000-0000000000000", "00000000-0000-0000-0000-00000000000g", "00000000000000000000000000000000", "{00000000-0000-0000-0000-000000000000}", "0000000-00000-0000-0000-000000000000"],
+    }
+}

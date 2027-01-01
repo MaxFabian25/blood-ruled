@@ -92,6 +92,7 @@ priv fn draw_u64(limits: Limits, mut tape: std.Tape) -> u64 {
 
 priv fn draw_decimal(limits: Limits, mut tape: std.Tape) -> f64 {
     if limits.example_only { return std.num.parse_f64(limits.example) catch { std.Malformed { .. } => give_up<f64>() } }
+    if limits.least is .Some(_) || limits.greatest is .Some(_) { return decimal_between(limits, mut tape) }
     let low = limits.min ?? std.num.max<i64>(limits.max ?? 1000, std.i64.MIN + 1000) - 1000
     let high = limits.max ?? std.num.min<i64>(low, std.i64.MAX - 1000) + 1000
     let whole = whole_between(low, high, mut tape)
@@ -99,11 +100,35 @@ priv fn draw_decimal(limits: Limits, mut tape: std.Tape) -> f64 {
     if whole == high || quarters > 3 { whole.to_f64() } else { whole.to_f64() + quarters.to_f64() / 4.0 }
 }
 
+/// How many steps lie between the ends of a range with decimals, and how many of them give 0 where it lies inside.
+const STEPS: u64 = 1000
+const ZEROS: u64 = 50
+
+/// A number between limits with decimals. The simplest is 0, or else the end that is closer to it.
+priv fn decimal_between(limits: Limits, mut tape: std.Tape) -> f64 {
+    let low = lowest(limits) ?? (highest(limits) ?? 0.0) - 1000.0
+    let high = highest(limits) ?? low + 1000.0
+    let first = if low < 0.0 && high > 0.0 { ZEROS } else { 0 }
+    let step = distance(STEPS, first, mut tape)
+    if step < first { return 0.0 }
+    let from_low = low >= 0.0 || (high > 0.0 && -low < high)
+    let part = (step - first).to_f64() / (STEPS - first).to_f64()
+    if part == 0.0 { return if from_low { low } else { high } }
+    if part == 1.0 { return if from_low { high } else { low } }
+    // Each end by itself, because their difference can be too large for an `f64`.
+    let x = if from_low { low * (1.0 - part) + high * part } else { high * (1.0 - part) + low * part }
+    if x < low { low } else if x > high { high } else { x }
+}
+
 const LETTERS: [str; 12] = ["a", "b", "Z", "7", " ", "-", "\"", "\\", "\n", "ø", "漢", "😀"]
 
 priv fn draw_text(limits: Limits, mut tape: std.Tape) -> str {
     // Nothing can be drawn from a pattern, so the derive asks for an example there.
     if limits.pattern is .Some(_) || limits.example_only { return limits.example.clone() }
+    if !limits.format.is_empty() {
+        // What has the format can still be too short or too long, so the derive asks for an example there too.
+        return if limits.min_len is .None && limits.max_len is .None { draw_format(limits.format, mut tape) } else { limits.example.clone() }
+    }
     let s = ""
     let length_at = tape.at
     for _ in 0..amount(limits.min_len, limits.max_len, 12, 1, Limits { room: limits.room }, mut tape) {
@@ -120,6 +145,12 @@ priv fn no_value_of_this_type_ends() { assert false }
 /// `limits` for what is inside a list or an `Option`, which may take `room`.
 priv fn inside_of(move limits: Limits, room: u64) -> Limits { Limits { room, sizes: limits.sizes[1..].to_vec(), ..limits } }
 
+/// The room of each of `n` items, of which `low` had to be there.
+priv fn share(limits: Limits, n: u64, low: u64, size: u64) -> u64 {
+    let left = limits.room.saturating_sub((n - low).saturating_mul(size))
+    if limits.again { left / n } else { std.num.max<u64>(left / n, std.num.min<u64>(ITEM_ROOM, limits.room / 10)) }
+}
+
 priv fn draw_list<T: Rules>(limits: Limits, mut tape: std.Tape) -> Vec<T> {
     let low = limits.min_items ?? 0
     let size = limits.sizes[0]
@@ -128,14 +159,42 @@ priv fn draw_list<T: Rules>(limits: Limits, mut tape: std.Tape) -> Vec<T> {
     let n = amount(limits.min_items, limits.max_items, 3, size, limits, mut tape)
     let xs: Vec<T> = Vec.with_capacity<T>(n)
     if n == 0 { return xs }
-    let left = limits.room.saturating_sub((n - low).saturating_mul(size))
-    let inner = inside_of(of_items(limits), if limits.again { left / n } else { std.num.max<u64>(left / n, std.num.min<u64>(ITEM_ROOM, limits.room / 10)) })
+    let inner = inside_of(of_items(limits), share(limits, n, low, size))
     for _ in 0..n {
         let start = tape.at
         xs.push(T.draw_within(inner, mut tape))
         tape.mark(length_at, start)
     }
     xs
+}
+
+/// A key that the map doesn't have yet. The simplest is `a`, and then `a1`.
+priv fn draw_key<V>(m: Map<str, V>, mut tape: std.Tape) -> str {
+    let key = ""
+    let kind = tape.pick(8)
+    if kind < 7 { for _ in 0..1 + kind / 3 { key.push(LETTERS[tape.pick(12)]) } }
+    if !m.contains(key) { return key }
+    let n = m.len()
+    while m.contains("$key$n") { n += 1 }
+    "$key$n"
+}
+
+priv fn draw_map<V: Rules>(limits: Limits, mut tape: std.Tape) -> Map<str, V> {
+    let low = limits.min_entries ?? 0
+    let size = limits.sizes[0]
+    if low > 0 && size == ENDLESS { no_value_of_this_type_ends() }
+    let length_at = tape.at
+    let n = amount(limits.min_entries, limits.max_entries, 3, size, limits, mut tape)
+    let m: Map<str, V> = Map.new()
+    if n == 0 { return m }
+    let inner = inside_of(of_entries(limits), share(limits, n, low, size))
+    for _ in 0..n {
+        let start = tape.at
+        let key = draw_key<V>(m, mut tape)
+        m.insert(key, V.draw_within(inner, mut tape))
+        tape.mark(length_at, start)
+    }
+    m
 }
 
 priv fn draw_maybe<T: Rules>(limits: Limits, mut tape: std.Tape) -> Option<T> {
@@ -167,6 +226,40 @@ pub fn ruled.internal.growing(limits: Limits, outer: Limits, ways: u64, sizes: [
         ..limits.clone(),
     }
 }
+
+/// The number of a variant, where `sizes` says how many choices the smallest value of each takes. A variant that leads back to
+/// the type is left out where its value couldn't end, or where it costs more than the room.
+pub fn ruled.internal.which(limits: Limits, sizes: [u64], ways: [u64], mut tape: std.Tape) -> u64 {
+    let least = ENDLESS
+    for size in sizes { least = std.num.min<u64>(least, size) }
+    if least == ENDLESS { no_value_of_this_type_ends() }
+    let open: Vec<u64> = []
+    for i in 0..sizes.len {
+        let costs = sizes[i].saturating_sub(least)
+        if sizes[i] == ENDLESS || (ways[i] > 0 && (costs > limits.room || limits.rounds > std.draw.MAX_DEPTH)) { continue }
+        open.push(i)
+    }
+    // Where each way leads back, the smallest value is the way out.
+    if open.is_empty() { for i in 0..sizes.len { if sizes[i] == least { return i } } }
+    open[tape.pick(open.len())]
+}
+
+/// Whether a field keeps its default, which is one time in eight.
+pub fn ruled.internal.stays(mut tape: std.Tape) -> bool { tape.pick(8) == 7 }
+
+/// The `example` of a type, which is JSON. The derive has a constant that reads each one while compiling.
+pub fn ruled.internal.example<T: Rules>(text: str) -> T { ruled.decode<T>(text) catch { Invalid { .. } => give_up<T>() } }
+
+pub fn ruled.internal.only_example(limits: Limits) -> bool { limits.example_only }
+pub fn ruled.internal.the_example(limits: Limits) -> str { limits.example.clone() }
+
+/// What a field that has an `example` gives when nothing else may be drawn.
+pub fn ruled.internal.as_example(limits: Limits) -> Limits { Limits { example_only: true, ..limits.clone() } }
+
+/// Whether the draw number `n` of a whole type is good enough, when its `check` said `kept`. Where a value is wanted that the
+/// check refuses, this gives up after 50.
+pub fn ruled.internal.fits(kept: bool, limits: Limits, n: u64) -> bool { if limits.refused { !kept || n >= 50 } else { kept } }
+pub fn ruled.internal.is_last(limits: Limits, n: u64) -> bool { !limits.refused && n >= 50 }
 
 /// Ends the struct that `step_in` began.
 pub fn ruled.internal.drawn<T>(move x: T, mut tape: std.Tape) -> T {

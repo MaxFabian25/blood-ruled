@@ -21,6 +21,22 @@ pub fn ruled.internal.empty<T>() -> Vec<T> { [] }
 pub fn ruled.internal.size<T>(xs: Vec<T>) -> u64 { xs.len() }
 pub fn ruled.internal.keep<T>(mut xs: Vec<T>, move x: Option<T>) { if move x is .Some(v) { xs.push(v) } }
 
+/// The keys and the values of a map, each in the order of the map, and the map of both again.
+pub fn ruled.internal.keys_of<T>(m: Map<str, T>) -> Vec<str> { m.keys() }
+pub fn ruled.internal.values_of<T>(move m: Map<str, T>) -> Vec<T> {
+    let out: Vec<T> = []
+    for (_, x) in move m.into_entries() { out.push(x) }
+    out
+}
+pub fn ruled.internal.joined<T>(keys: Vec<str>, move values: Option<Vec<T>>) -> Option<Map<str, T>> {
+    let .Some(all) = move values else { return .None }
+    let last_first = ruled.internal.turned<T>(all)
+    let out: Map<str, T> = Map.new()
+    for key in keys { out.insert(key.clone(), ruled.internal.take<T>(mut last_first)) }
+    .Some(out)
+}
+pub fn ruled.internal.enter_entry(keys: Vec<str>, at: u64, mut r: Reader) { r.enter(.Key { name: keys[at].clone() }) }
+
 /// The list, unless one of its `n` items broke its rule.
 pub fn ruled.internal.complete<T>(move xs: Vec<T>, n: u64) -> Option<Vec<T>> { if xs.len() == n { .Some(xs) } else { .None } }
 
