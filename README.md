@@ -70,20 +70,20 @@ It needs no access to files, the network or anything else outside the program.
 
 ## The rules
 
-| Rule                         | Goes on                            | Meaning                                                                                                                     |
-| ---------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `min`, `max`                 | a number                           | The least and the greatest value, as whole numbers                                                                          |
-| `min_decimal`, `max_decimal` | an `f64`                           | The same with decimals, as text: `min_decimal: "0.5"`. Blood takes no such number in an attribute                           |
-| `min_len`, `max_len`         | a text                             | How many characters. An emoji can be several, as in JSON Schema. `min_len` goes up to 100,000                               |
-| `min_items`, `max_items`     | a list                             | How many items. `min_items` goes up to 100,000                                                                              |
-| `min_entries`, `max_entries` | a map                              | How many entries. `min_entries` goes up to 100,000                                                                          |
-| `format`                     | a text                             | `"date"`, `"date-time"`, `"email"`, `"uri"` or `"uuid"`                                                                     |
-| `check`, `says`              | a field or a type                  | A function of yours that says whether a value is right, and your words for when it isn't. Needs an `example`                |
-| `pattern`                    | a text                             | A regular expression that has to match somewhere in it. Needs an `example`                                                  |
-| `example`                    | a number or a text                 | A value that keeps the rules. Test data uses it, and the schema shows it. For anything else, it is JSON for the whole field |
-| `rename`                     | a field or a variant               | Its name in JSON                                                                                                            |
-| `not_null`                   | an `Option`                        | The field may be missing, but not `null`                                                                                    |
-| `open`                       | a struct, or a variant with fields | Skip a key that no field has. Without it, such a key is a mistake                                                           |
+| Rule                         | Goes on                            | Meaning                                                                                                                   |
+| ---------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `min`, `max`                 | a number                           | The least and the greatest value, as whole numbers                                                                        |
+| `min_decimal`, `max_decimal` | an `f64`                           | The same with decimals, as text: `min_decimal: "0.5"`. Blood takes no such number in an attribute                         |
+| `min_len`, `max_len`         | a text                             | How many characters. An emoji can be several, as in JSON Schema. `min_len` goes up to 100,000                             |
+| `min_items`, `max_items`     | a list                             | How many items. `min_items` goes up to 100,000                                                                            |
+| `min_entries`, `max_entries` | a map                              | How many entries. `min_entries` goes up to 100,000                                                                        |
+| `format`                     | a text                             | `"date"`, `"date-time"`, `"email"`, `"uri"` or `"uuid"`                                                                   |
+| `check`, `says`              | a field or a type                  | A function of yours that says whether a value is right, and your words for when it isn't. Needs an `example`              |
+| `pattern`                    | a text                             | A regular expression that has to match somewhere in it. Needs an `example`                                                |
+| `example`                    | a number or a text                 | A value that keeps the rules. Test data uses it, and the schema shows it. Beside a `check` on a type of yours, it is JSON |
+| `rename`                     | a field or a variant               | Its name in JSON                                                                                                          |
+| `not_null`                   | an `Option`                        | The field may be missing, but not `null`                                                                                  |
+| `open`                       | a struct, or a variant with fields | Skip a key that no field has. Without it, such a key is a mistake                                                         |
 
 - **A rule on a list, a map or an `Option` holds for what is inside.** `@ruled.Rules(max_items: 3, max_len: 20) tags: Vec<str>` limits both.
 - **A type with a rule of its own works too,** alone, in a `Vec`, in a `Map` and in an `Option`. Its least and greatest number reach the schema. For any other rule, such as `self % 2 == 0`, give an `example`. The schema can't state that one.
@@ -181,10 +181,11 @@ Defaults, maps, limits with decimals, variants with fields, formats, checks and 
 - **These are refused while compiling:** a `Box`, an `f32`, a tuple, a generic type, and a `Map` whose keys aren't `str`. A struct or enum inside another one needs the derive too.
 - **A length rule in the type itself doesn't reach the schema.** Blood hands a derive an empty text for `type Name = str where self.len() >= 1` ([blood#7896](https://github.com/anomalyco/blood/issues/7896)). Reading still enforces it. Put `min_len: 1` on the field as well, or in its place.
 - **`@std.Json(..)` and `@std.JsonSchema(..)` on a field aren't seen.** A derive reads only its own attribute, so use `rename` here.
-- **Two mistakes show up only when test data is drawn,** and stop the test: an `example` that breaks a rule such as `self % 2 == 0` in the type of a list's items, a map's values or an `Option`, and two types that each must hold the other, so that no value ends.
+- **Two mistakes show up only when test data is drawn,** and stop the test: an `example` that breaks a rule such as `self % 2 == 0` in a type, and two types that each must hold the other, so that no value ends.
 - **Test data reaches a `max_len`, `max_items` or `max_entries` of up to 100,000.** With a higher one, it stays near the least.
 - **A type nested about 20 levels deep doesn't compile.** Blood's own `@derive(std.Json)` stops there too, with `linear_not_consumed`.
 - **It is slower than `std.Json`.** A text of 100 KB with 1,000 items took 0.81 ms. `std.Json` and checks written by hand took 0.38 ms. Both are medians of 9 runs on a busy Linux computer. The difference comes from reading the whole text into a tree first, which is what lets it go on after a mistake.
+- **A `bool` can't have a rule,** neither a `check` nor one in its type, such as `type Off = bool where self == false`.
 - **A key of a map has no rules.**
 - **A `check` on a struct can't be used when that struct and another one hold each other.** The compiler then says `unsupported_type`. On a struct that holds itself, it works.
 - **`std.json.decode` gives one error only,** as its type allows. It then holds every mistake in its text. `ruled.decode` gives the list.

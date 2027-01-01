@@ -76,7 +76,7 @@ priv fn has_rule(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
     }
 }
 
-priv struct Facts { leaf: Leaf, lists: u64, maps: u64 = 0, options: u64 = 0, optional: bool, of_itself: bool = false, is_u64: bool = false, unreadable: str, own: Bounds }
+priv struct Facts { leaf: Leaf, lists: u64, maps: u64 = 0, options: u64 = 0, optional: bool, of_itself: bool = false, is_u64: bool = false, is_truth: bool = false, unreadable: str, own: Bounds }
 
 priv fn facts(s: std.meta.Schema, f: std.meta.Field) -> Facts {
     let out = Facts { leaf: .Other, lists: 0, optional: false, unreadable: "", own: Bounds {} }
@@ -97,6 +97,7 @@ priv fn facts(s: std.meta.Schema, f: std.meta.Field) -> Facts {
     }
     out.leaf = leaf_of(s, ty)
     if std.meta.ty_node(s, ty) is .Scalar { kind: .U64 } { out.is_u64 = true }
+    if std.meta.ty_node(s, ty) is .Bool { out.is_truth = true }
     if std.meta.ty_node(s, ty) is .Named { def, .. } { out.of_itself = out.options == 0 && out.lists + out.maps == 1 && std.meta.def_info(s, def).path == std.meta.def_info(s, s.target).path }
     out
 }
@@ -227,7 +228,7 @@ priv struct Given {
     greatest: f64 = 0.0,
     unread: bool = false,
     check: Option<Check> = .None,
-    /// The `example` is JSON for the whole field, because it holds neither a number nor a text.
+    /// The `example` is JSON for the whole value, because the field is neither a number nor a text.
     whole_example: bool = false,
 }
 
@@ -302,6 +303,7 @@ priv fn given(s: std.meta.Schema, f: std.meta.Field) -> Given fails { std.meta.R
     if std.meta.has_attr(f.attrs, "open")? { fail no(f.name, "`open` belongs on the struct") }
     out.check = check_of(f.attrs, f.name)?
     out.unread = !k.unreadable.is_empty()
+    if k.is_truth && (out.check is .Some(_) || out.unread) { fail no(f.name, "a `bool` can't have a rule here, neither a `check` nor one in its type") }
     out.format = std.meta.attr_str(f.attrs, "format", "")?
     if std.meta.has_attr(f.attrs, "format")? && !among(FORMATS, out.format) { fail no(f.name, "`format: \"${out.format}\"` isn't one of those that reading can check: ${std.text.join(FORMATS.to_vec(), ", ")}") }
     for i in 0..2 {
@@ -333,7 +335,7 @@ priv fn given(s: std.meta.Schema, f: std.meta.Field) -> Given fails { std.meta.R
     if out.nums[2] > LONGEST || out.nums[4] > LONGEST { fail no(f.name, "`min_len` and `min_items` go up to $LONGEST") }
     if out.nums[6] > LONGEST { fail no(f.name, "`min_entries` goes up to $LONGEST") }
     for i in [4u64, 6] { if out.has >> i & 1 == 1 && out.nums[i] > 0 && k.of_itself && std.meta.def_info(s, s.target).shape is .Struct { .. } { fail no(f.name, "with `${NUMBERS[i]}: ${out.nums[i]}`, each value holds another one, so none could end") } }
-    out.whole_example = k.leaf is .Other && (out.check is .Some(_) || out.unread)
+    out.whole_example = k.leaf is .Other && out.check is .Some(_)
     if !out.example.is_empty() && k.leaf is .Other && !out.whole_example { fail no(f.name, "`example` is about a text or a number") }
     if out.check is .Some(_) && out.example.is_empty() { fail no(f.name, "a `check` needs an `example: \"..\"` that it accepts, for when test data finds no other value") }
     if !out.format.is_empty() && out.has & 12 != 0 && out.example.is_empty() { fail no(f.name, "a `format` with a least or greatest length needs an `example: \"..\"`, because test data can't draw for both") }

@@ -289,6 +289,21 @@ struct Rounded { @ruled.Rules(min_decimal: "0.50000000000000001") a: f64 }
 @derive(ruled.Rules)
 struct RoundedBeside { @ruled.Rules(min_decimal: "0.5", max: 9007199254740993) a: f64 }
 
+// a: a `bool` can't have a rule here, neither a `check` nor one in its type
+@derive(ruled.Rules)
+struct CheckedTruth { @ruled.Rules(check: is_yes, says: "no", example: "true") a: bool }
+fn is_yes(x: bool) -> bool { x }
+
+// a: a `bool` can't have a rule here, neither a `check` nor one in its type
+@derive(ruled.Rules)
+struct CheckedOff { @ruled.Rules(check: is_off, says: "no", example: "off") a: Off }
+fn is_off(x: Off) -> bool { !x }
+type Off = bool where self == false
+
+// a: a `bool` can't have a rule here, neither a `check` nor one in its type
+@derive(ruled.Rules)
+struct RuledTruths { a: Vec<Off> }
+
 // a: `min` is 9007199254740993, which an `f64` writes as 9007199254740992: give a limit that stays as it is
 @derive(ruled.Rules)
 struct RoundedAlone { @ruled.Rules(min: 9007199254740993) a: f64 }

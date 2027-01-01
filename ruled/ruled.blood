@@ -228,7 +228,7 @@ pub fn decode_node<T: Rules>(node: std.json.DocNode, options: Options) -> T fail
     ],
     uses: [
         regex.Matcher, ruled.Limits, ruled.Reader, ruled.Stop, ruled.internal.absent, ruled.internal.around,
-        ruled.internal.as_example, ruled.internal.attempt, ruled.internal.between, ruled.internal.default_text, ruled.internal.draw_or_read,
+        ruled.internal.as_example, ruled.internal.attempt, ruled.internal.between, ruled.internal.default_text,
         ruled.internal.denied, ruled.internal.either, ruled.internal.enter_entry, ruled.internal.example,
         ruled.internal.fields, ruled.internal.fits, ruled.internal.formatted, ruled.internal.has, ruled.internal.inside,
         ruled.internal.is_last, ruled.internal.joined, ruled.internal.keys_of, ruled.internal.never, ruled.internal.none,
