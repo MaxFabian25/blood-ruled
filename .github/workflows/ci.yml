@@ -32,7 +32,7 @@ jobs:
       contents: write
       issues: write
       pull-requests: read
-    uses: MaxFabian25/effect-config/.github/workflows/effect-verify.yml@941495c582b82a35699dda8dfcf6b1ff7979bc64
+    uses: MaxFabian25/effect-config/.github/workflows/effect-verify.yml@728e515f99f0952fb86e4cf44bb5566b23a476b3
     with:
       # Anybody can open a pull request here, so every job runs on GitHub's own machines and gets no secret.
       runs-on: ${{ matrix.runner }}
