@@ -3,7 +3,7 @@
 Write the rules of a field once, next to the field. A [Blood](https://github.com/anomalyco/blood) program then reads JSON by them, says everything that is wrong with it, gives them to others as a JSON Schema, and draws test data that keeps to them.
 
 > [!WARNING]
-> **Blood is pre-alpha, and so is this.** Version 0.1.0 needs Blood 0.0.28. Each release of Blood can change the language, and then this package needs a new version too.
+> **Blood is pre-alpha, and so is this.** Version 0.1.0 needs Blood 0.0.29. Each release of Blood can change the language, and then this package needs a new version too.
 
 ```text
 type Hour = u8 where self <= 23
@@ -33,7 +33,7 @@ The derive writes Blood's own `std.Json`, `std.JsonSchema` and `std.Draw`. So a 
 
 ## Try it
 
-You need Git, [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and Clang 16 or newer. [start/start.blood](start/start.blood) is a whole program around the `Task` above.
+You need Git, [Blood 0.0.29](https://github.com/anomalyco/blood/releases/tag/v0.0.29) and Clang 16 or newer. [start/start.blood](start/start.blood) is a whole program around the `Task` above.
 
 ```console
 $ git clone --branch v0.1.0 https://github.com/MaxFabian25/blood-ruled.git
