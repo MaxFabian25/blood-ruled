@@ -46,6 +46,6 @@ Verify changes with `bun run verify`. The first run downloads the pinned compile
 - **Every function that generated code calls has to stand in `uses:`.**
 - **`bun run blood` runs in this folder,** also when you call it from another one.
 
-## Goal
+## Design principles
 
-[GOALS.md](GOALS.md) says what success is for this project. Read it before you choose between two ways or propose new work.
+[PRINCIPLES.md](PRINCIPLES.md) says what this project builds and what it gives up for that. Read it before you choose between two ways or propose new work.
