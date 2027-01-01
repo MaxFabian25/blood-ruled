@@ -77,7 +77,8 @@ impl Rules for bool {
         o.finish()
     }
     fn draw_within(limits: Limits, mut tape: std.Tape) -> Self {
-        if limits.example_only { limits.example == "true" } else { tape.bool() }
+        let _ = limits
+        tape.bool()
     }
     fn spoil(node: std.json.DocNode, limits: Limits, mut s: Spoiler, mut tape: std.Tape) { let _ = (node, limits.room); spoil_bool(mut s, mut tape) }
 }

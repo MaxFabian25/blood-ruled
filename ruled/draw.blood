@@ -209,6 +209,16 @@ priv fn draw_maybe<T: Rules>(limits: Limits, mut tape: std.Tape) -> Option<T> {
 
 pub fn ruled.internal.draw_one<T: Rules>(limits: Limits, mut tape: std.Tape) -> T { T.draw_within(limits, mut tape) }
 
+/// The same for a field whose `example` is JSON for all of it, such as a list: that text is the value when only the example
+/// will do. It has to keep the limits of the field.
+pub fn ruled.internal.draw_or_read<T: Rules>(limits: Limits, mut tape: std.Tape) -> T {
+    if !limits.example_only { return T.draw_within(limits, mut tape) }
+    let doc = std.json.Doc.parse(limits.example) catch { std.json.Bad { .. } => return give_up<T>() }
+    let r = Reader {}
+    let read = ruled.internal.one<T>(doc.root(), limits, mut r)
+    if r.issues.is_empty() && move read is .Some(x) { x } else { give_up<T>() }
+}
+
 /// A whole value. One that stands deep in a type of `std.Draw` doesn't grow, as is the habit there.
 pub fn ruled.internal.draw_any<T: Rules>(mut tape: std.Tape) -> T {
     T.draw_within(Limits { rounds: if tape.depth >= std.draw.MAX_DEPTH { std.draw.MAX_DEPTH } else { 0 } }, mut tape)
@@ -267,7 +277,8 @@ pub fn ruled.internal.drawn<T>(move x: T, mut tape: std.Tape) -> T {
     x
 }
 
-/// Ends the program. The derive can't ask a rule such as `self % 2 == 0`, so an `example` that breaks it shows up here.
+/// Ends the program. An `example` that breaks a rule such as `self % 2 == 0` shows up here when it is for the items of a list,
+/// the values of a map or an `Option`. Any other one doesn't compile.
 priv fn the_example_breaks_the_rule_of_its_type() -> Limits from {} { give_up<Limits>() }
 
 /// The limits for the draw number `n` of one field. A rule that the derive couldn't read may refuse what is drawn. After

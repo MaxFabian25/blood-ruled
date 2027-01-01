@@ -227,7 +227,7 @@ priv struct Given {
     greatest: f64 = 0.0,
     unread: bool = false,
     check: Option<Check> = .None,
-    /// The `example` is JSON for the whole value, because the field is neither a number nor a text.
+    /// The `example` is JSON for the whole field, because it holds neither a number nor a text.
     whole_example: bool = false,
 }
 
@@ -260,11 +260,11 @@ priv fn check_of(attrs: Vec<std.meta.AttrArg>, place: str) -> Option<Check> fail
     .Some(Check { ask, says })
 }
 
-/// Why the limit `text` can't be a rule of an `f64`. `n` is the number that it would become, so the schema would state another
-/// limit than the one that stands here.
+/// Why the limit `text` can't be a rule of an `f64`. `n` is the number that it would become. A value at that limit would be
+/// written as another number than the one that stands here, and so lie on the wrong side of it.
 priv fn rounded(key: str, text: str, n: f64) -> Option<str> {
     let (given, made) = (digits_of(text), digits_of(bare(n)))
-    if is_below(given, made) || is_below(made, given) { .Some("`$key` is $text, which an `f64` can't hold: the schema would say ${bare(n)}") } else { .None }
+    if is_below(given, made) || is_below(made, given) { .Some("`$key` is $text, which an `f64` writes as ${bare(n)}: give a limit that stays as it is") } else { .None }
 }
 
 /// The number in a limit with decimals.
@@ -312,9 +312,10 @@ priv fn given(s: std.meta.Schema, f: std.meta.Field) -> Given fails { std.meta.R
         out.decimals |= 1 << i
         if i == 0 { out.least = n } else { out.greatest = n }
     }
+    // Reading, the schema and drawing would each have another limit.
+    if k.leaf is .Decimal { for i in 0..2 { if out.has >> i & 1 == 1 && rounded(NUMBERS[i], "${out.nums[i]}", out.nums[i].to_f64()) is .Some(why) { fail no(f.name, why) } } }
     if out.decimals != 0 {
         // Both limits stand in one place, so that reading and the schema find them there.
-        for i in 0..2 { if out.has >> i & 1 == 1 && rounded(NUMBERS[i], "${out.nums[i]}", out.nums[i].to_f64()) is .Some(why) { fail no(f.name, why) } }
         if out.has & 1 != 0 { out.decimals |= 1; out.least = out.nums[0].to_f64() }
         if out.has & 2 != 0 { out.decimals |= 2; out.greatest = out.nums[1].to_f64() }
         if out.decimals == 3 && out.least > out.greatest { fail no(f.name, "the least value is more than the greatest, so no value would fit") }
@@ -332,9 +333,8 @@ priv fn given(s: std.meta.Schema, f: std.meta.Field) -> Given fails { std.meta.R
     if out.nums[2] > LONGEST || out.nums[4] > LONGEST { fail no(f.name, "`min_len` and `min_items` go up to $LONGEST") }
     if out.nums[6] > LONGEST { fail no(f.name, "`min_entries` goes up to $LONGEST") }
     for i in [4u64, 6] { if out.has >> i & 1 == 1 && out.nums[i] > 0 && k.of_itself && std.meta.def_info(s, s.target).shape is .Struct { .. } { fail no(f.name, "with `${NUMBERS[i]}: ${out.nums[i]}`, each value holds another one, so none could end") } }
-    out.whole_example = k.leaf is .Other && out.check is .Some(_)
+    out.whole_example = k.leaf is .Other && (out.check is .Some(_) || out.unread)
     if !out.example.is_empty() && k.leaf is .Other && !out.whole_example { fail no(f.name, "`example` is about a text or a number") }
-    if out.whole_example && std.meta.ty_node(s, f.ty) is .Bool && out.example != "true" && out.example != "false" && !out.example.is_empty() { fail no(f.name, "the `example` of a `bool` is \"true\" or \"false\"") }
     if out.check is .Some(_) && out.example.is_empty() { fail no(f.name, "a `check` needs an `example: \"..\"` that it accepts, for when test data finds no other value") }
     if !out.format.is_empty() && out.has & 12 != 0 && out.example.is_empty() { fail no(f.name, "a `format` with a least or greatest length needs an `example: \"..\"`, because test data can't draw for both") }
     for i in [0u64, 2, 4, 6] {

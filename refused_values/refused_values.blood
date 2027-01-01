@@ -36,5 +36,31 @@ struct Daily { hour: u8 }
 struct NoSuchField { hour: u8 }
 fn is_noted(d: NoSuchField) -> bool { d.hour > 2 }
 
+fn is_odd(f: Fine) -> bool { f.a % 2 == 1 }
+fn is_yes(x: bool) -> bool { x }
+fn is_off(x: Off) -> bool { !x }
+type Off = bool where self == false
+
+@derive(ruled.Rules)
+struct NoTruth { @ruled.Rules(check: is_yes, says: "no", example: "1") a: bool }
+
+@derive(ruled.Rules)
+struct NoTruthInType { @ruled.Rules(check: is_off, says: "no", example: "off") a: Off }
+
+@derive(ruled.Rules)
+struct AgainstItsType { @ruled.Rules(example: "true") a: Off }
+
+@derive(ruled.Rules)
+struct UnknownKeyInSample { @ruled.Rules(check: is_odd, says: "has to be odd", example: "{\"a\":103,\"junk\":1}") a: Fine }
+
+@derive(ruled.Rules)
+struct NoTruthInOption { @ruled.Rules(example: "1") a: Option<Off> }
+
+@derive(ruled.Rules)
+struct NoListOfThem { @ruled.Rules(example: "false") a: Vec<Off> }
+
+@derive(ruled.Rules)
+struct ShortExample { @ruled.Rules(min_items: 1, example: "[]") a: Vec<Off> }
+
 @derive(ruled.Rules)
 struct Fine { @ruled.Rules(check: is_big, says: "has to be big", example: "101") a: u8 = 109, b: Vec<u8> = [] }

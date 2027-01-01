@@ -281,15 +281,18 @@ enum CrossedInVariant { A { @ruled.Rules(min: 5, max: 4) a: u8 } }
 @derive(ruled.Rules)
 struct TooMany { @ruled.Rules(min_entries: 100001) a: Map<str, u8> }
 
-// a: `min_decimal` is 0.50000000000000001, which an `f64` can't hold: the schema would say 0.5
+// a: `min_decimal` is 0.50000000000000001, which an `f64` writes as 0.5: give a limit that stays as it is
 @derive(ruled.Rules)
 struct Rounded { @ruled.Rules(min_decimal: "0.50000000000000001") a: f64 }
 
-// a: `max` is 9007199254740993, which an `f64` can't hold: the schema would say 9007199254740992
+// a: `max` is 9007199254740993, which an `f64` writes as 9007199254740992: give a limit that stays as it is
 @derive(ruled.Rules)
 struct RoundedBeside { @ruled.Rules(min_decimal: "0.5", max: 9007199254740993) a: f64 }
 
-// a: the `example` of a `bool` is "true" or "false"
+// a: `min` is 9007199254740993, which an `f64` writes as 9007199254740992: give a limit that stays as it is
 @derive(ruled.Rules)
-struct NoTruth { @ruled.Rules(check: is_yes, says: "no", example: "1") a: bool }
-fn is_yes(x: bool) -> bool { x }
+struct RoundedAlone { @ruled.Rules(min: 9007199254740993) a: f64 }
+
+// a: `max` is 9223372036854775807, which an `f64` writes as 9.223372036854776e+18: give a limit that stays as it is
+@derive(ruled.Rules)
+struct RoundedInList { @ruled.Rules(max: 9223372036854775807) a: Vec<f64> }

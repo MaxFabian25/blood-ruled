@@ -17,16 +17,21 @@ priv fn filtered(mut b: std.meta.Builder, s: std.meta.Schema, opt: std.meta.Expr
     std.meta.let_expr(mut b, "ru_maybe", maybe_ty, opt, quote { if ruled.internal.is_some::<$(ty)>($maybe) { $inner } else { ruled.internal.nothing::<$(ty)>() } })
 }
 
+/// One try at a field, without the rules in its type.
+priv fn sampled(mut b: std.meta.Builder, g: Given, limits: std.meta.Expr, below: std.meta.Ty, tape: std.meta.Expr) -> std.meta.Expr {
+    if g.whole_example { quote { ruled.internal.draw_or_read::<$(below)>($limits, mut $tape) } } else { quote { ruled.internal.draw_one::<$(below)>($limits, mut $tape) } }
+}
+
 /// Draws a field. A rule that the derive couldn't read, or a `check`, may refuse a value, so this repeats then.
-priv fn draw_field(mut b: std.meta.Builder, s: std.meta.Schema, field: str, limits: std.meta.Expr, ty: std.meta.Ty, check: Option<Check>, tape: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
+priv fn draw_field(mut b: std.meta.Builder, s: std.meta.Schema, field: str, limits: std.meta.Expr, ty: std.meta.Ty, g: Given, tape: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
     let ruled_inside = has_rule(s, ty)
-    if !ruled_inside && check is .None { return quote { ruled.internal.draw_one::<$(ty)>($limits, mut $tape) } }
+    if !ruled_inside && g.check is .None { return quote { ruled.internal.draw_one::<$(ty)>($limits, mut $tape) } }
     let (got, tries, r) = (std.meta.local(mut b, "ru_got"), std.meta.local(mut b, "ru_tries"), std.meta.local(mut b, "ru_r"))
     let below = plain_ty(mut b, s, ty)
-    let value = quote { ruled.internal.draw_one::<$(below)>(ruled.internal.attempt($limits, $tries), mut $tape) }
+    let value = sampled(mut b, g, quote { ruled.internal.attempt($limits, $tries) }, below, tape)
     let option = std.meta.declared_use(s, "std.Option")?
     let one = if ruled_inside { converted(mut b, s, Course { way: .Raise, reader: r }, field, value, below, ty)? } else { quote { $option.Some { value: $value } } }
-    if check is .Some(c) { one = filtered(mut b, s, one, ty, c.ask, std.meta.unit(mut b))? }
+    if g.check is .Some(c) { one = filtered(mut b, s, one, ty, c.ask, std.meta.unit(mut b))? }
     let repeat = quote { while ruled.internal.is_none::<$(ty)>($got) { $got = $one; $tries = $tries + 1; }; ruled.internal.got::<$(ty)>(move $got) }
     let (reader_ty, count_ty, got_ty) = (std.meta.named_ty(mut b, std.meta.declared_use(s, "ruled.Reader")?), std.meta.u64_ty(mut b), option_ty(mut b, s, ty)?)
     let zero = std.meta.u64_lit(mut b, 0)
@@ -216,20 +221,20 @@ priv fn record(mut b: std.meta.Builder, s: std.meta.Schema, mut all: Shared, at:
         }
         let here = std.meta.local(mut b, slot)
         let read = quote { ruled.internal.need::<$(ty)>(move $here)? }
-        let draw = draw_field(mut b, s, f.name, to_draw, ty, g.check, p1)?
+        let draw = draw_field(mut b, s, f.name, to_draw, ty, g, p1)?
         let shape = quote { ruled.internal.describe_one::<$(below)>($to_describe, mut $p1) }
         let name = f.name
         if g.whole_example {
             let text = std.meta.str_lit(mut b, g.example)
             shape = quote { ruled.internal.with_example($shape, $text) }
         }
-        // Without an `example` that the check accepts, drawing could go on for ever.
-        if g.check is .Some(c) {
-            let sample = quote { ruled.internal.draw_one::<$(below)>(ruled.internal.as_example($alone), mut $zeros) }
+        // Without an `example` that is right, drawing could go on for ever, and the schema would show a wrong one.
+        if g.check is .Some(_) || g.unread {
+            let sample = sampled(mut b, g, quote { ruled.internal.as_example($alone) }, below, zeros)
             let option = std.meta.declared_use(s, "std.Option")?
             let r = std.meta.local(mut b, "ru_r")
             let raised = if ruled_inside { converted(mut b, s, Course { way: .Raise, reader: r }, f.name, sample, below, ty)? } else { quote { $option.Some { value: $sample } } }
-            let tried = filtered(mut b, s, raised, ty, c.ask, std.meta.unit(mut b))?
+            let tried = if g.check is .Some(c) { filtered(mut b, s, raised, ty, c.ask, std.meta.unit(mut b))? } else { raised }
             let reader_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "ruled.Reader")?)
             all.proofs.push(std.meta.let_expr(mut b, "ru_r", reader_ty, quote { ruled.internal.reader() }, quote { ruled.internal.proven(ruled.internal.is_some::<$(ty)>($tried)) }))
         }
@@ -260,7 +265,7 @@ priv fn record(mut b: std.meta.Builder, s: std.meta.Schema, mut all: Shared, at:
         } else {
             made.push(field_init(name, read))
             drawn.push(field_init(name, draw))
-            if at.is_struct && some_default { base.push(field_init(name, draw_field(mut b, s, name, alone, ty, g.check, zeros)?)) }
+            if at.is_struct && some_default { base.push(field_init(name, draw_field(mut b, s, name, alone, ty, g, zeros)?)) }
         }
         let doc = std.meta.str_lit(mut b, f.doc)
         props.push(quote { ruled.internal.prop(mut $o, $key, $doc, $shape) })
